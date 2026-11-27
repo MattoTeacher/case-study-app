@@ -192,3 +192,22 @@ button.option:hover { border-color: var(--amber); }
 .voice-panel select { margin-bottom: 10px; }
 .share-link { display: flex; gap: 8px; }
 .share-link input { margin: 0; font-size: .9rem; }
+
+/* ---------- v2 additions ---------- */
+.disclaimer {
+  max-width: 1240px; margin: 0 auto; padding: 16px max(3vw, 16px) 28px;
+  color: var(--ink-muted); font-size: .85rem; border-top: 1px solid var(--line);
+}
+.small-note { font-size: .88rem; }
+fieldset.modes { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 0; margin: 0 0 14px; }
+fieldset.modes legend { font-weight: 700; padding: 0 6px; }
+fieldset.modes .check { margin-bottom: 12px; }
+.premise h2 { margin-bottom: 10px; }
+.premise dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0 0 12px; }
+.premise dt { font-weight: 700; color: var(--amber); }
+.premise dd { margin: 0; }
+.plan-box { margin-top: 12px; font-size: .9rem; max-height: 60vh; overflow-y: auto; }
+.plan-box h3 { font-size: .95rem; color: var(--amber); margin: 12px 0 6px; }
+.plan-box ol { margin: 4px 0; padding-left: 20px; }
+.plan-box .kv > div { margin: 2px 0; }
+.plan-box strong { color: var(--ink-light); }

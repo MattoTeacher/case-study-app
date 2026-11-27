@@ -170,7 +170,9 @@
     if (!game) return "";
     switch (game.status) {
       case "lobby": return role === "dm" ? "Waiting to start. Start the story when everyone's here." : "Waiting for the DM to start the story…";
-      case "thinking": return "The storyteller is writing the next scene…";
+      case "thinking": return game.current_turn === 0
+        ? (game.title ? "The storyteller is writing the opening scene…" : "The storyteller is planning the mystery. This can take up to two minutes…")
+        : "The storyteller is writing the next scene…";
       case "voting": return role === "dm" ? "Players are voting. Pick the option to go with, or type your own." : "Vote for what the group does next. The DM makes the final call.";
       case "ended": return "The case is closed. Thanks for playing!";
       default: return "";
