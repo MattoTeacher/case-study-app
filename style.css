@@ -85,6 +85,15 @@ textarea { resize: vertical; min-height: 70px; }
   max-width: 1240px; margin: 0 auto; padding: 20px max(3vw, 16px) 40px;
 }
 .side { display: flex; flex-direction: column; gap: 16px; }
+/* On wide screens the sidebar follows you down the page as scenes pile up.
+   If it's taller than the window, it scrolls on its own. */
+@media (min-width: 901px) {
+  .side {
+    position: sticky; top: 16px; align-self: start;
+    max-height: calc(100vh - 32px); overflow-y: auto; overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+}
 .panel { background: var(--desk-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
 .panel ul { margin: 0; padding-left: 18px; }
 @media (max-width: 900px) {
