@@ -8,5 +8,5 @@
 window.GAME_CONFIG = {
   supabaseUrl: "https://luaeafbupptcdkrebwbu.supabase.co",
   supabaseKey: "sb_publishable_xHPcAA6D6g2pq3izy4yBjw_259l7wTK",
-  functionName: "your-function-slug",
+  functionName: "quick-endpoint",
 };
