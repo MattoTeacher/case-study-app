@@ -356,7 +356,7 @@
       lastAttempt = payload;
       renderAction();
       try {
-        const { error } = await sb.functions.invoke("storyteller", { body: { ...payload, game_id: gameId } });
+        const { error } = await sb.functions.invoke("quick-endpoint", { body: { ...payload, game_id: gameId } });
         if (error) {
           let msg = G.errMsg(error);
           try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (_) {}
