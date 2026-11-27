@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Case File — DM console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Case File · DM console</div>
+    <div class="meta" id="meta">
+      <span id="gameTitle"></span>
+      <span class="code-chip" id="gameCode" hidden></span>
+      <button class="btn ghost small" id="homeBtn" type="button" hidden>My games</button>
+      <button class="btn ghost small" id="signOutBtn" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <!-- Sign in -->
+  <main id="loginView" class="center" hidden>
+    <form id="loginForm" class="card" novalidate>
+      <h1>DM sign in</h1>
+      <p>Use the DM account you created in Supabase.</p>
+      <label>Email <input type="email" id="emailInput" autocomplete="username" required></label>
+      <label>Password <input type="password" id="passwordInput" autocomplete="current-password" required></label>
+      <p class="err" id="loginErr" role="alert"></p>
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+    </form>
+  </main>
+
+  <!-- Home: new game + my games -->
+  <main id="homeView" class="grid-2" hidden>
+    <form id="newGameForm" class="card">
+      <h1>New game</h1>
+      <p>The storyteller invents the whole mystery. You'll get a join code to share.</p>
+      <label>Storyteller model
+        <select id="modelSelect">
+          <option value="Qwen/Qwen3.5-397B-A17B-FP8">Qwen 3.5 (397B)</option>
+          <option value="mistralai/Mistral-Small-4-119B-2603">Mistral Small 4</option>
+          <option value="meta-llama/Llama-3.3-70B-Instruct">Llama 3.3 (70B)</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="thinkInput">
+        <span>Let the model think before each scene<span class="hint">Slower, and may time out. Leave off unless puzzles feel weak.</span></span>
+      </label>
+      <label>Game length
+        <select id="lengthSelect">
+          <option value="8">Short (about 8 scenes)</option>
+          <option value="10" selected>Standard (about 10 scenes)</option>
+          <option value="14">Long (about 14 scenes)</option>
+        </select>
+      </label>
+      <!-- Future: theme / topics / tone / audience fields go here and are saved
+           into the game's "settings". The relay already knows how to use them. -->
+      <p class="err" id="newErr" role="alert"></p>
+      <button class="btn primary" type="submit" id="createBtn">Create game</button>
+    </form>
+    <section class="card">
+      <h1>My games</h1>
+      <ul class="games-list" id="gamesList"></ul>
+    </section>
+  </main>
+
+  <!-- Game console -->
+  <main id="consoleView" class="layout" hidden>
+    <section>
+      <div id="status" class="status" aria-live="polite"></div>
+      <div id="errorBox" class="panel" hidden style="border-color:#6b3b35;margin-bottom:16px">
+        <p class="err" id="errorText" style="margin-bottom:10px"></p>
+        <button class="btn small" id="retryBtn" type="button">Try again</button>
+      </div>
+      <div id="story" class="story"></div>
+      <div id="action" class="action"></div>
+    </section>
+    <aside class="side">
+      <div class="panel">
+        <h2>Invite players</h2>
+        <p class="muted" style="margin-top:0">Send this link, or the code above. Players don't need an account.</p>
+        <div class="share-link">
+          <input type="text" id="shareLink" readonly aria-label="Join link">
+          <button class="btn small" type="button" id="copyBtn">Copy</button>
+        </div>
+        <label class="check" style="margin:12px 0 0"><input type="checkbox" id="allowJoin"> Let new players join</label>
+      </div>
+      <div class="panel chat">
+        <h2>Table talk</h2>
+        <div class="chat-log" id="chatLog"></div>
+        <form id="chatForm">
+          <input type="text" id="chatInput" maxlength="500" placeholder="Say something as DM…" aria-label="Chat message">
+          <button class="btn" type="submit">Send</button>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>Detectives</h2>
+        <ul id="players"></ul>
+      </div>
+      <div class="panel voice-panel">
+        <h2>Read aloud (your screen)</h2>
+        <label>Voice <select id="voiceSelect"></select></label>
+        <label>Speed <input type="range" id="rateInput" min="0.7" max="1.4" step="0.1"></label>
+        <button class="btn small" type="button" id="stopSpeech">Stop reading</button>
+      </div>
+      <div class="panel">
+        <h2>Game controls</h2>
+        <p class="muted" style="margin-top:0" id="modelInfo"></p>
+        <button class="btn danger small" type="button" id="endBtn">End game</button>
+      </div>
+    </aside>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="common.js"></script>
+  <script>
+  {
+    const { $, h, sb } = G;
+    const views = { login: $("#loginView"), home: $("#homeView"), console: $("#consoleView") };
+    let myId = null, gameId = null, state = null, stopWatching = null, lastAttempt = null, busy = false;
+    const MODEL_NAMES = {
+      "Qwen/Qwen3.5-397B-A17B-FP8": "Qwen 3.5",
+      "mistralai/Mistral-Small-4-119B-2603": "Mistral Small 4",
+      "meta-llama/Llama-3.3-70B-Instruct": "Llama 3.3",
+    };
+
+    function showView(name) {
+      for (const [k, el] of Object.entries(views)) G.show(el, k === name);
+      G.show($("#homeBtn"), name === "console");
+      G.show($("#signOutBtn"), name !== "login");
+      G.show($("#gameCode"), name === "console");
+      if (name !== "console") { $("#gameTitle").textContent = ""; document.title = "Case File — DM console"; }
+    }
+
+    G.bindVoicePicker($("#voiceSelect"), $("#rateInput"));
+    $("#stopSpeech").addEventListener("click", () => G.speech.stop());
+
+    if (!G.configured) { G.configError(); showView("login"); $("#loginBtn").disabled = true; }
+    else start();
+
+    async function start() {
+      const { data } = await sb.auth.getSession();
+      const user = data.session?.user;
+      if (!user || user.is_anonymous) return showView("login");
+      myId = user.id;
+      if (!(await checkDm())) return;
+      const saved = new URLSearchParams(location.search).get("game") || sessionStorage.getItem("mg-dm-game");
+      if (saved) openGame(saved); else openHome();
+    }
+
+    async function checkDm() {
+      const { data } = await sb.from("dms").select("user_id").eq("user_id", myId).maybeSingle();
+      if (data) return true;
+      showView("login");
+      $("#loginErr").textContent = "This account isn't set up as a DM yet. Add it to the dms table (see SETUP.md, step 4).";
+      return false;
+    }
+
+    // ---------- sign in / out ----------
+    $("#loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = $("#emailInput").value.trim(), password = $("#passwordInput").value;
+      const err = $("#loginErr");
+      err.textContent = "";
+      if (!email || !password) { err.textContent = "Enter your email and password."; return; }
+      $("#loginBtn").disabled = true;
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      $("#loginBtn").disabled = false;
+      if (error) { err.textContent = G.errMsg(error); return; }
+      myId = data.user.id;
+      if (await checkDm()) openHome();
+    });
+
+    $("#signOutBtn").addEventListener("click", async () => {
+      if (stopWatching) stopWatching();
+      sessionStorage.removeItem("mg-dm-game");
+      await sb.auth.signOut();
+      location.href = location.pathname;
+    });
+
+    $("#homeBtn").addEventListener("click", () => {
+      if (stopWatching) stopWatching();
+      sessionStorage.removeItem("mg-dm-game");
+      history.replaceState(null, "", location.pathname);
+      openHome();
+    });
+
+    // ---------- home ----------
+    const syncThink = () => {
+      const llama = $("#modelSelect").value.startsWith("meta-llama");
+      $("#thinkInput").disabled = llama;
+      if (llama) $("#thinkInput").checked = false;
+    };
+    $("#modelSelect").addEventListener("change", syncThink);
+    syncThink();
+
+    async function openHome() {
+      showView("home");
+      const list = $("#gamesList");
+      list.replaceChildren(h("li", { class: "muted" }, "Loading…"));
+      const { data, error } = await sb.from("games").select("id,code,title,status,created_at")
+        .eq("dm_id", myId).order("created_at", { ascending: false }).limit(20);
+      if (error) { list.replaceChildren(h("li", { class: "err" }, G.errMsg(error))); return; }
+      if (!data.length) { list.replaceChildren(h("li", { class: "muted" }, "No games yet.")); return; }
+      const label = { lobby: "Not started", thinking: "Writing", voting: "In progress", ended: "Finished" };
+      list.replaceChildren(...data.map((g) => h("li", {},
+        h("span", {}, h("strong", {}, g.title || "Untitled mystery"), " ",
+          h("span", { class: "muted" }, `· ${g.code} · ${label[g.status] || g.status} · ${new Date(g.created_at).toLocaleDateString("en-GB")}`)),
+        h("button", { class: "btn small", type: "button", onclick: () => openGame(g.id) }, "Open"))));
+    }
+
+    $("#newGameForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("#newErr").textContent = "";
+      $("#createBtn").disabled = true;
+      const { data, error } = await sb.rpc("create_game", {
+        p_model: $("#modelSelect").value,
+        p_reasoning: $("#thinkInput").checked ? "high" : "none",
+        p_target: Number($("#lengthSelect").value),
+        p_settings: {}, // version 1: no custom theme/topics yet
+      });
+      $("#createBtn").disabled = false;
+      if (error) { $("#newErr").textContent = G.errMsg(error); return; }
+      openGame(data.id);
+    });
+
+    // ---------- console ----------
+    function openGame(id) {
+      gameId = id;
+      sessionStorage.setItem("mg-dm-game", id);
+      history.replaceState(null, "", location.pathname + "?game=" + encodeURIComponent(id));
+      showView("console");
+      $("#story").dataset.sig = "";
+      $("#chatLog").dataset.sig = "";
+      if (stopWatching) stopWatching();
+      stopWatching = G.watchGame(gameId, refresh);
+      refresh();
+    }
+
+    if (G.configured) G.bindChat($("#chatForm"), $("#chatInput"), () => gameId);
+
+    let refreshing = false, again = false;
+    async function refresh() {
+      if (!gameId) return;
+      if (refreshing) { again = true; return; }
+      refreshing = true;
+      try {
+        state = await G.loadAll(gameId);
+        if (!state.game) { sessionStorage.removeItem("mg-dm-game"); openHome(); return; }
+        render();
+      } catch (err) {
+        $("#status").textContent = "Connection problem: " + G.errMsg(err) + " (retrying…)";
+      } finally {
+        refreshing = false;
+        if (again) { again = false; refresh(); }
+      }
+    }
+
+    function joinLink(code) {
+      const base = location.href.replace(/[?#].*$/, "").replace(/dm\.html$/, "");
+      return base + "index.html?code=" + encodeURIComponent(code);
+    }
+
+    function render() {
+      const { game } = state;
+      $("#gameTitle").textContent = game.title || "Untitled mystery";
+      $("#gameCode").textContent = game.code;
+      document.title = (game.title || "Mystery") + " — DM console";
+      $("#shareLink").value = joinLink(game.code);
+      $("#allowJoin").checked = game.allow_join;
+      $("#modelInfo").textContent = `Storyteller: ${MODEL_NAMES[game.model] || game.model}` +
+        `${game.reasoning === "high" ? " (thinking on)" : ""} · about ${game.target_turns} scenes · now on scene ${game.current_turn}.`;
+      $("#endBtn").disabled = game.status === "ended";
+
+      const status = $("#status");
+      status.textContent = G.statusText(game, "dm");
+      status.className = "status " + game.status;
+
+      G.show($("#errorBox"), !!game.last_error && game.status !== "thinking");
+      $("#errorText").textContent = game.last_error || "";
+
+      if (G.renderStory($("#story"), state)) G.scrollToLatest($("#story"));
+      renderAction();
+      G.renderPlayers($("#players"), state);
+      G.renderChat($("#chatLog"), state, myId);
+    }
+
+    function renderAction() {
+      const box = $("#action");
+      const { game } = state;
+      const latest = state.turns.at(-1);
+
+      if (game.status === "lobby") {
+        box.replaceChildren(h("div", { class: "panel" },
+          h("p", { style: "margin-top:0" }, `${state.players.length} player${state.players.length === 1 ? "" : "s"} here. The storyteller will invent the mystery and write the opening scene. This can take up to a minute.`),
+          h("button", { class: "btn primary", type: "button", disabled: busy, onclick: () => send({ action: "start" }) }, "Start the story")));
+        return;
+      }
+
+      if (game.status === "thinking") {
+        const stuck = Date.now() - new Date(game.updated_at).getTime() > 170000;
+        box.replaceChildren(stuck ? h("div", { class: "panel" },
+          h("p", { style: "margin-top:0" }, "This is taking longer than it should. The request may have failed."),
+          h("button", { class: "btn small", type: "button", onclick: unstick }, "Unlock the game")) : "");
+        return;
+      }
+
+      if (game.status === "ended" || !latest) {
+        box.replaceChildren(h("button", { class: "btn", type: "button", onclick: () => $("#homeBtn").click() }, "Back to my games"));
+        return;
+      }
+
+      // Voting: live tally plus decision buttons
+      const t = G.tally(state, latest.turn_no, null);
+      const list = h("div", { class: "options" });
+      latest.options.forEach((opt, i) => {
+        const r = t.rows[i];
+        const pct = t.total ? Math.round((r.count / t.total) * 100) : 0;
+        list.append(h("div", { class: "option dm-option" },
+          h("span", { class: "letter" }, G.LETTERS[i]),
+          h("span", {}, h("span", { class: "text" }, opt), r.names.length ? h("span", { class: "voters" }, r.names.join(", ")) : null),
+          h("span", { class: "count" }, `${r.count} vote${r.count === 1 ? "" : "s"}`),
+          h("button", { class: "btn small primary", type: "button", disabled: busy,
+            onclick: () => send({ action: "choose", choice: opt, custom: false }) }, "Go with this"),
+          h("span", { class: "bar", style: `width:${pct}%` })));
+      });
+
+      const otherInput = h("textarea", { id: "otherInput", maxlength: "500", placeholder: "e.g. We think the gardener did it, because of the muddy key." });
+      const otherErr = h("p", { class: "err", role: "alert" });
+      otherInput.addEventListener("input", () => { otherErr.textContent = ""; });
+      const other = h("form", { class: "other", onsubmit: (e) => {
+          e.preventDefault();
+          const text = otherInput.value.trim();
+          if (!text) { otherErr.textContent = "Type the group's action or answer first."; otherInput.focus(); return; }
+          send({ action: "choose", choice: text, custom: true });
+        } },
+        h("label", { for: "otherInput" }, "Other: type the group's own action, puzzle answer or question",
+          h("span", { class: "hint" }, "Use this for ideas from table talk, final solutions, or \"repeat the clue\".")),
+        otherInput, otherErr,
+        h("button", { class: "btn", type: "submit", disabled: busy }, "Send to storyteller"));
+
+      // Keep whatever the DM was typing across live refreshes
+      const prev = $("#otherInput");
+      if (prev) otherInput.value = prev.value;
+      const hadFocus = document.activeElement === prev;
+      box.replaceChildren(list, h("p", { class: "tip" }, `${t.total} of ${state.players.length} player${state.players.length === 1 ? "" : "s"} voted.`), other);
+      if (hadFocus) otherInput.focus();
+    }
+
+    async function send(payload) {
+      if (busy) return;
+      busy = true;
+      lastAttempt = payload;
+      renderAction();
+      try {
+        const { error } = await sb.functions.invoke("storyteller", { body: { ...payload, game_id: gameId } });
+        if (error) {
+          let msg = G.errMsg(error);
+          try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (_) {}
+          throw new Error(msg);
+        }
+        const other = $("#otherInput");
+        if (other && payload.custom) other.value = "";
+      } catch (err) {
+        $("#errorText").textContent = G.errMsg(err);
+        G.show($("#errorBox"), true);
+      } finally {
+        busy = false;
+        refresh();
+      }
+    }
+
+    $("#retryBtn").addEventListener("click", () => {
+      G.show($("#errorBox"), false);
+      if (state && state.game.status === "lobby") send({ action: "start" });
+      else if (lastAttempt) send(lastAttempt);
+    });
+
+    async function unstick() {
+      const back = state.game.current_turn === 0 ? "lobby" : "voting";
+      const { error } = await sb.from("games").update({ status: back, last_error: "The last request didn't finish. Try again." }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+      refresh();
+    }
+
+    $("#copyBtn").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText($("#shareLink").value); $("#copyBtn").textContent = "Copied"; }
+      catch (_) { $("#shareLink").select(); $("#copyBtn").textContent = "Press Ctrl+C"; }
+      setTimeout(() => { $("#copyBtn").textContent = "Copy"; }, 2000);
+    });
+
+    $("#allowJoin").addEventListener("change", async (e) => {
+      const { error } = await sb.from("games").update({ allow_join: e.target.checked }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+    });
+
+    $("#endBtn").addEventListener("click", async () => {
+      if (!confirm("End this game for everyone? Players will see it as finished.")) return;
+      const { error } = await sb.from("games").update({ status: "ended" }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+      refresh();
+    });
+
+    // Re-check for a stuck "thinking" state every 30 seconds
+    setInterval(() => { if (state && state.game.status === "thinking") renderAction(); }, 30000);
+  }
+  </script>
+</body>
+</html>

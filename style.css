@@ -1,0 +1,185 @@
+/* Case File — shared styles for player page and DM console.
+   A dark desk with paper scene cards; readable first, atmospheric second. */
+:root {
+  --desk: #15191d;
+  --desk-2: #1d2329;
+  --desk-3: #262e36;
+  --line: #34404b;
+  --ink-light: #e9e4d8;
+  --ink-muted: #a3a89f;
+  --paper: #f4ecdb;
+  --paper-edge: #e2d5b8;
+  --paper-ink: #2a2219;
+  --paper-muted: #6d604d;
+  --amber: #e3a74c;
+  --amber-deep: #b97d22;
+  --teal: #62b5a8;
+  --red: #e0776a;
+  --radius: 10px;
+  --story: "Literata", Georgia, "Times New Roman", serif;
+  --ui: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; background: var(--desk); color: var(--ink-light);
+  font: 16px/1.55 var(--ui);
+}
+[hidden] { display: none !important; }
+a { color: var(--amber); }
+h1, h2, h3 { line-height: 1.15; margin: 0 0 .5em; }
+h1 { font-family: var(--story); font-weight: 600; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+h2 { font-size: 1rem; letter-spacing: .02em; color: var(--ink-muted); font-weight: 700; }
+.muted { color: var(--ink-muted); }
+
+/* ---------- top bar ---------- */
+.top {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px max(4vw, 16px); border-bottom: 1px solid var(--line); background: var(--desk-2);
+}
+.brand { font-family: var(--story); font-size: 1.15rem; font-weight: 600; color: var(--amber); }
+.meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--ink-muted); font-size: .9rem; }
+.code-chip {
+  font: 700 1rem/1 var(--ui); letter-spacing: .08em; color: var(--desk);
+  background: var(--amber); padding: 6px 10px; border-radius: 6px; white-space: nowrap;
+}
+
+/* ---------- buttons & inputs ---------- */
+.btn {
+  font: 700 1rem/1.2 var(--ui); border-radius: 8px; border: 1px solid var(--line);
+  background: var(--desk-3); color: var(--ink-light); padding: 10px 16px; min-height: 44px;
+  cursor: pointer; transition: background .15s, border-color .15s;
+}
+.btn:hover { border-color: var(--amber); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: var(--amber); border-color: var(--amber); color: #1b1408; }
+.btn.primary:hover { background: #f0b862; }
+.btn.danger { border-color: #6b3b35; color: var(--red); }
+.btn.ghost { background: transparent; }
+.btn.small { font-size: .85rem; padding: 6px 10px; min-height: 36px; }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+label { display: block; font-weight: 700; margin-bottom: 14px; }
+label .hint { display: block; font-weight: 400; color: var(--ink-muted); font-size: .9rem; }
+input[type=text], input[type=email], input[type=password], select, textarea {
+  display: block; width: 100%; margin-top: 6px; font: 16px/1.4 var(--ui); color: var(--ink-light);
+  background: var(--desk); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+}
+textarea { resize: vertical; min-height: 70px; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
+.check input { margin-top: 4px; width: 18px; height: 18px; }
+.err { color: var(--red); min-height: 1.2em; margin: 0 0 10px; }
+.banner { padding: 12px max(4vw, 16px); font-weight: 700; }
+.banner.error { background: #4a1f1a; color: #ffd9d3; }
+
+/* ---------- join / login cards ---------- */
+.center { display: grid; place-items: center; padding: clamp(24px, 6vw, 72px) 16px; }
+.card {
+  width: min(460px, 100%); background: var(--desk-2); border: 1px solid var(--line);
+  border-radius: 14px; padding: clamp(20px, 4vw, 32px);
+}
+.card p { color: var(--ink-muted); margin-top: 0; }
+
+/* ---------- game layout ---------- */
+.layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px;
+  max-width: 1240px; margin: 0 auto; padding: 20px max(3vw, 16px) 40px;
+}
+.side { display: flex; flex-direction: column; gap: 16px; }
+.panel { background: var(--desk-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.panel ul { margin: 0; padding-left: 18px; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+.status {
+  display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin-bottom: 16px;
+  border-radius: 10px; background: var(--desk-3); border: 1px solid var(--line); font-weight: 700;
+}
+.status.thinking::after {
+  content: ""; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--amber); border-right-color: transparent; animation: spin .9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status.thinking::after { animation: none; } }
+
+/* ---------- scene cards ---------- */
+.story { display: flex; flex-direction: column; gap: 18px; }
+.scene {
+  background: var(--paper); color: var(--paper-ink); border-radius: 6px 6px 10px 10px;
+  border-top: 6px solid var(--paper-edge); padding: clamp(16px, 3vw, 28px);
+  box-shadow: 0 8px 24px rgba(0,0,0,.35); scroll-margin-top: 16px; opacity: .78;
+}
+.scene.latest { opacity: 1; }
+.scene.final { border-top-color: var(--amber); }
+.scene-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.scene-no { font-weight: 700; color: var(--paper-muted); font-size: .9rem; }
+.scene .btn.ghost { color: var(--paper-ink); border-color: var(--paper-edge); }
+.narration { font: 1.08rem/1.7 var(--story); max-width: 68ch; }
+.narration p { margin: 0 0 .9em; white-space: pre-line; }
+.narration p:last-child { margin-bottom: 0; }
+.debrief-head { font-family: var(--ui); font-weight: 700; margin-top: 1.4em !important; border-top: 1px dashed var(--paper-edge); padding-top: 1em; }
+.decision {
+  margin: 14px 0 0; padding: 10px 12px; background: #e9dfc7; border-radius: 8px; font-weight: 700;
+}
+.decision-label { display: block; font-size: .8rem; color: var(--paper-muted); font-weight: 700; }
+
+/* ---------- voting ---------- */
+.action { margin-top: 18px; }
+.options { display: grid; gap: 10px; }
+.option {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  width: 100%; text-align: left; padding: 12px; border-radius: 10px; min-height: 56px;
+  background: var(--desk-2); border: 1px solid var(--line); color: var(--ink-light); font: 1rem/1.4 var(--ui);
+  position: relative; overflow: hidden;
+}
+button.option { cursor: pointer; }
+button.option:hover { border-color: var(--amber); }
+.option.mine { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); }
+.option .letter {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px;
+  background: var(--desk-3); font-weight: 700; color: var(--amber);
+}
+.option.mine .letter { background: var(--amber); color: #1b1408; }
+.option .text { font-weight: 700; }
+.option .voters { display: block; font-weight: 400; font-size: .85rem; color: var(--ink-muted); }
+.option .count { font-weight: 700; color: var(--teal); white-space: nowrap; }
+.option .bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--teal); transition: width .3s; }
+.tip { color: var(--ink-muted); font-size: .92rem; margin: 10px 0 0; }
+
+/* DM option rows */
+.dm-option { grid-template-columns: 44px minmax(0, 1fr) auto auto; }
+@media (max-width: 560px) {
+  .dm-option { grid-template-columns: 44px minmax(0, 1fr); }
+  .dm-option .count, .dm-option .btn { grid-column: 2; justify-self: start; }
+}
+.other { margin-top: 16px; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; }
+.other label { margin-bottom: 10px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+/* ---------- chat ---------- */
+.chat { display: flex; flex-direction: column; }
+.chat-log {
+  height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+  padding: 4px 2px 8px; margin-bottom: 10px;
+}
+@media (max-width: 900px) { .chat-log { height: 240px; } }
+.msg { background: var(--desk-3); border-radius: 8px; padding: 6px 10px; }
+.msg .who { display: block; font-size: .8rem; font-weight: 700; color: var(--teal); }
+.msg.dm .who { color: var(--amber); }
+.msg.mine { background: #2c3740; }
+.msg .body { overflow-wrap: anywhere; }
+.chat form { display: flex; gap: 8px; }
+.chat form input { margin: 0; }
+
+/* ---------- DM extras ---------- */
+.games-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.games-list li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--desk-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+}
+.grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; max-width: 1100px; margin: 0 auto; padding: 24px max(3vw, 16px); }
+@media (max-width: 800px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
+.grid-2 .card { width: 100%; }
+.voice-panel select { margin-bottom: 10px; }
+.share-link { display: flex; gap: 8px; }
+.share-link input { margin: 0; font-size: .9rem; }
