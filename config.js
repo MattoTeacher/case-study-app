@@ -6,6 +6,6 @@
 // It lives only in Supabase's Edge Function secrets.
 
 window.GAME_CONFIG = {
-  supabaseUrl: "https://luaeafbupptcdkrebwbu.supabase.co/rest/v1/",
+  supabaseUrl: "https://luaeafbupptcdkrebwbu.supabase.co",
   supabaseKey: "sb_publishable_xHPcAA6D6g2pq3izy4yBjw_259l7wTK",
 };
