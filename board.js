@@ -14,22 +14,17 @@
     { name: "Green", hex: "#1d7a44" },
     { name: "Amber", hex: "#b7791f" },
   ];
-  const NAME_COLOURS = ["#e3a74c", "#62b5a8", "#e0776a", "#8fa8ff", "#c58fe6", "#7fc97f", "#f2c14e", "#ff9fb1"];
   const ASPECT = 0.625;   // height = 62.5% of width (16:10)
   const PEN_WIDTH = 4;    // in thousandths of the board's width
   const TICK_MS = 80;     // how often live updates are sent (~12 a second)
 
-  G.nameColour = (id) => {
-    let x = 0;
-    for (const ch of String(id)) x = (x * 31 + ch.charCodeAt(0)) | 0;
-    return NAME_COLOURS[Math.abs(x) % NAME_COLOURS.length];
-  };
+
   const newId = () => (crypto.randomUUID ? crypto.randomUUID()
     : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
         (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
   const r4 = (n) => Math.round(n * 10000) / 10000;
 
-  G.initBoard = function ({ root, gameId, myId, isDm, getName, onActivity }) {
+  G.initBoard = function ({ root, gameId, myId, isDm, getName, onActivity, getFileName }) {
     const sb = G.sb;
     let tool = "pen", pen = PENS[0].hex, locked = false, destroyed = false;
     const strokes = new Map();        // id -> {id, user_id, color, width, points[]}
@@ -44,12 +39,13 @@
     }));
     const eraserBtn = h("button", { type: "button", class: "btn small tool", onclick: () => { tool = "eraser"; syncTools(); } }, "Eraser");
     const undoBtn = h("button", { type: "button", class: "btn small tool", onclick: undo }, "Undo");
+    const saveBtn = h("button", { type: "button", class: "btn small", title: "Download the board as a picture", onclick: saveImage }, "Save image");
     const dmTools = isDm ? [
-      h("button", { type: "button", class: "btn small tool", id: "boardLockBtn", onclick: toggleLock }, "Lock board"),
-      h("button", { type: "button", class: "btn small danger", onclick: clearAll }, "Clear board"),
+      h("button", { type: "button", class: "btn small tool", id: "boardLockBtn", title: "Stop participants drawing", onclick: toggleLock }, "Lock"),
+      h("button", { type: "button", class: "btn small danger", title: "Clear the board for everyone", onclick: clearAll }, "Clear"),
     ] : [];
     const toolbar = h("div", { class: "board-tools", role: "toolbar", "aria-label": "Case board tools" },
-      h("div", { class: "swatches" }, penButtons), eraserBtn, undoBtn, h("span", { class: "spacer" }), dmTools);
+      h("div", { class: "swatches" }, penButtons), eraserBtn, undoBtn, h("span", { class: "spacer" }), saveBtn, ...dmTools);
     const canvas = h("canvas", { class: "board-canvas", "aria-label": "Shared case board. Draw with a mouse, pen or finger." });
     const layer = h("div", { class: "cursor-layer", "aria-hidden": "true" });
     const wrap = h("div", { class: "board-wrap" }, canvas, layer);
@@ -64,11 +60,11 @@
       [...penButtons, eraserBtn, undoBtn].forEach((b) => { b.disabled = off; });
       wrap.classList.toggle("eraser", tool === "eraser");
       wrap.classList.toggle("locked", off);
-      note.textContent = off ? "The DM has locked the board for now."
+      note.textContent = off ? "The host has locked the board for now."
         : isDm && locked ? "The board is locked for players. You can still draw."
         : "Everyone sees the same board. Sketch maps, circle clues, line up timelines.";
       const lb = root.querySelector("#boardLockBtn");
-      if (lb) lb.textContent = locked ? "Unlock board" : "Lock board";
+      if (lb) lb.textContent = locked ? "Unlock" : "Lock";
     }
 
     // ---------- drawing ----------
@@ -199,6 +195,26 @@
       if (error) { alert(G.errMsg(error)); return; }
       strokes.clear(); live.clear(); redraw();
       send("clear", {});
+    }
+
+    // Download the board as a PNG on the paper background (works even when locked).
+    function saveImage() {
+      const out = document.createElement("canvas");
+      out.width = canvas.width; out.height = canvas.height;
+      const o = out.getContext("2d");
+      o.fillStyle = "#f4ecdb";
+      o.fillRect(0, 0, out.width, out.height);
+      o.drawImage(canvas, 0, 0);
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
+      const base = (getFileName ? getFileName() : "case-board").replace(/[^a-z0-9-]+/gi, "-").replace(/^-|-$/g, "") || "case-board";
+      out.toBlob((blob) => {
+        if (!blob) { note.textContent = "Couldn't make the image."; return; }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${base}-${stamp}.png`;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }, "image/png");
     }
 
     async function toggleLock() {

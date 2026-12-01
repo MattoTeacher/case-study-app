@@ -1,4 +1,4 @@
-// Shared code for the player page (index.html) and the DM console (dm.html).
+// Shared code for the participant page (index.html) and the host console (host.html).
 (function () {
   const CFG = window.GAME_CONFIG || {};
   const configured = !!(CFG.supabaseUrl && CFG.supabaseKey &&
@@ -137,25 +137,42 @@
     if (last) last.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
 
-  G.renderPlayers = (ul, state) => {
+  // Each person's colour, shared by their name chip and their board cursor.
+  const NAME_COLOURS = ["#e3a74c", "#62b5a8", "#e0776a", "#8fa8ff", "#c58fe6", "#7fc97f", "#f2c14e", "#ff9fb1"];
+  G.nameColour = (id) => {
+    let x = 0;
+    for (const ch of String(id)) x = (x * 31 + ch.charCodeAt(0)) | 0;
+    return NAME_COLOURS[Math.abs(x) % NAME_COLOURS.length];
+  };
+
+  // Participants as coloured name chips in the top bar.
+  G.renderPlayers = (ul, state, myId) => {
+    const sig = state.players.map((p) => p.user_id + p.name).join("|");
+    if (ul.dataset.sig === sig) return;
+    ul.dataset.sig = sig;
     ul.replaceChildren(...(state.players.length
-      ? state.players.map((p) => G.h("li", {}, p.name))
-      : [G.h("li", { class: "muted" }, "No one has joined yet")]));
+      ? state.players.map((p) => G.h("li", { class: "chip" + (p.user_id === myId ? " me" : ""), style: `--cc:${G.nameColour(p.user_id)}`, title: p.user_id === myId ? "You" : null }, p.name))
+      : [G.h("li", { class: "chip empty" }, "No participants yet")]));
   };
 
   G.renderChat = (log, state, myId) => {
     const sig = state.chat.length + ":" + (state.chat.at(-1)?.id || "");
     if (log.dataset.sig === sig) return;
+    const before = log.dataset.sig ? Number(log.dataset.sig.split(":")[0]) : null;
     log.dataset.sig = sig;
+    if (before != null && state.chat.length > before) {
+      const fresh = state.chat.slice(before).filter((m) => m.user_id !== myId).length;
+      if (fresh) G.layout.chatNew(fresh);
+    }
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     log.replaceChildren(...(state.chat.length ? state.chat.map((m) =>
-      G.h("div", { class: "msg" + (m.user_id === myId ? " mine" : "") + (m.name === "DM" ? " dm" : "") },
+      G.h("div", { class: "msg" + (m.user_id === myId ? " mine" : "") + (m.name === "Host" || m.name === "DM" ? " host" : "") },
         G.h("span", { class: "who" }, m.name),
         G.h("span", { class: "body" }, m.body))) : [G.h("p", { class: "muted" }, "No messages yet. Say hello!")]));
     if (nearBottom || !log.dataset.scrolled) { log.scrollTop = log.scrollHeight; log.dataset.scrolled = "1"; }
   };
 
-  // getGameId is a function so the same form works when the DM switches games.
+  // getGameId is a function so the same form works when the host switches games.
   G.bindChat = (form, input, getGameId) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -171,44 +188,111 @@
   G.statusText = (game, role) => {
     if (!game) return "";
     switch (game.status) {
-      case "lobby": return role === "dm" ? "Waiting to start. Start the story when everyone's here." : "Waiting for the DM to start the story…";
+      case "lobby": return role === "host" ? "Waiting to start. Doodle on the case board while people arrive." : "Waiting for the host to start the story. Try the case board while you wait.";
       case "thinking": return game.current_turn === 0
         ? (game.title ? "The storyteller is writing the opening scene…" : "The storyteller is planning the mystery. This can take up to two minutes…")
         : "The storyteller is writing the next scene…";
-      case "voting": return role === "dm" ? "Players are voting. Pick the option to go with, or type your own." : "Vote for what the group does next. The DM makes the final call.";
+      case "voting": return role === "host" ? "Participants are voting. Pick the option to go with, or type your own." : "Vote for what the group does next. The host makes the final call.";
       case "ended": return "The case is closed. Thanks for playing!";
       default: return "";
     }
   };
 
-  // ---------- Story / Case board tabs ----------
-  G.tabs = {
-    current: "story",
-    init(onShow) {
-      const tabs = { story: G.$("#tabStory"), board: G.$("#tabBoard") };
-      const panels = { story: G.$("#storyView"), board: G.$("#boardView") };
-      const show = (name) => {
-        this.current = name;
-        for (const k of Object.keys(tabs)) {
-          tabs[k].setAttribute("aria-selected", k === name ? "true" : "false");
-          tabs[k].tabIndex = k === name ? 0 : -1;
-          panels[k].hidden = k !== name;
-        }
-        tabs[name].querySelector(".dot").hidden = true;
-        if (onShow) onShow(name);
+  // ---------- layout: split view on wide screens, one panel at a time on phones ----------
+  G.layout = {
+    view: "story",
+    chatOpen: false,
+    unreadChat: 0,
+    mobile: () => matchMedia("(max-width: 800px)").matches,
+    init({ onResize } = {}) {
+      const game = G.$("#gameView"), chatBox = G.$("#chatBox"), toggle = G.$("#chatToggle");
+      const tabs = { story: G.$("#mTabStory"), board: G.$("#mTabBoard"), chat: G.$("#mTabChat") };
+      this.onResize = onResize;
+      // Chat open/closed is remembered (closed by default: most groups use voice).
+      this.chatOpen = localStorage.getItem("mg-chat-open") === "1";
+      const syncChat = () => {
+        const open = this.chatOpen || (this.mobile() && this.view === "chat");
+        chatBox.classList.toggle("open", open);
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) this.unreadChat = 0;
+        G.$("#chatCount").textContent = this.unreadChat ? `${this.unreadChat} new` : "";
+        tabs.chat.querySelector(".dot").hidden = !this.unreadChat;
+        if (open) { const log = G.$("#chatLog"); log.scrollTop = log.scrollHeight; }
+        if (this.onResize) requestAnimationFrame(this.onResize);
       };
-      tabs.story.addEventListener("click", () => show("story"));
-      tabs.board.addEventListener("click", () => show("board"));
-      for (const t of Object.values(tabs)) t.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-          const next = this.current === "story" ? "board" : "story";
-          show(next); tabs[next].focus();
-        }
+      this.syncChat = syncChat;
+      toggle.addEventListener("click", () => {
+        this.chatOpen = !this.chatOpen;
+        localStorage.setItem("mg-chat-open", this.chatOpen ? "1" : "0");
+        syncChat();
       });
-      this.ping = (name) => { if (this.current !== name) tabs[name].querySelector(".dot").hidden = false; };
-      show("story");
+      // Phone tabs
+      this.setView = (name) => {
+        this.view = name;
+        game.classList.remove("view-story", "view-board", "view-chat");
+        game.classList.add("view-" + name);
+        for (const [k, t] of Object.entries(tabs)) {
+          t.setAttribute("aria-selected", k === name ? "true" : "false");
+          if (k === name) t.querySelector(".dot").hidden = true;
+        }
+        syncChat();
+      };
+      for (const [k, t] of Object.entries(tabs)) t.addEventListener("click", () => this.setView(k));
+      // Resizable split (wide screens)
+      const divider = G.$("#divider");
+      const saved = Number(localStorage.getItem("mg-split"));
+      const setSplit = (pct) => {
+        pct = Math.min(70, Math.max(30, pct));
+        game.style.setProperty("--split", pct + "%");
+        divider.setAttribute("aria-valuenow", String(Math.round(pct)));
+        localStorage.setItem("mg-split", String(pct));
+        if (this.onResize) requestAnimationFrame(this.onResize);
+      };
+      if (saved) setSplit(saved);
+      divider.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        divider.setPointerCapture(e.pointerId);
+        const move = (ev) => { const r = game.getBoundingClientRect(); setSplit(((ev.clientX - r.left) / r.width) * 100); };
+        const up = () => { divider.removeEventListener("pointermove", move); divider.removeEventListener("pointerup", up); };
+        divider.addEventListener("pointermove", move);
+        divider.addEventListener("pointerup", up);
+      });
+      divider.addEventListener("keydown", (e) => {
+        const cur = Number(divider.getAttribute("aria-valuenow") || 50);
+        if (e.key === "ArrowLeft") { setSplit(cur - 5); e.preventDefault(); }
+        if (e.key === "ArrowRight") { setSplit(cur + 5); e.preventDefault(); }
+      });
+      matchMedia("(max-width: 800px)").addEventListener("change", () => { this.setView(this.view); });
+      this.setView("story");
     },
-    ping() {},
+    // Something new happened in a panel the person can't currently see.
+    ping(name) {
+      if (!this.mobile() || this.view === name) return;
+      const t = G.$(name === "story" ? "#mTabStory" : "#mTabBoard");
+      if (t) t.querySelector(".dot").hidden = false;
+    },
+    chatNew(n) {
+      const visible = this.mobile() ? this.view === "chat" : this.chatOpen;
+      if (visible) return;
+      this.unreadChat += n;
+      if (this.syncChat) this.syncChat();
+    },
+    syncChat() {},
+    setView() {},
+  };
+
+  // Voice menu in the top bar: a small pop-over with voice and speed.
+  G.bindVoiceMenu = (btn, pop) => {
+    if (!G.speech.supported) { btn.hidden = true; return; }
+    const close = () => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      pop.hidden = !pop.hidden;
+      btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+    });
+    pop.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   };
 
   // ---------- read aloud (browser's built-in voices, free) ----------

@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Case File — Host console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Case File · Host</div>
+    <div class="game-meta" id="meta" hidden>
+      <span class="game-title" id="gameTitle"></span>
+      <span class="code-chip" id="gameCode"></span>
+    </div>
+    <ul class="chips" id="players" aria-label="Participants" hidden></ul>
+    <div class="top-actions" id="topActions" hidden>
+      <div class="menu-wrap" id="voiceWrap" hidden>
+        <button class="btn ghost small" id="voiceBtn" type="button" aria-haspopup="true" aria-expanded="false">Voice</button>
+        <div class="popover" id="voicePop" hidden>
+          <label>Read-aloud voice <select id="voiceSelect"></select></label>
+          <label>Speed <input type="range" id="rateInput" min="0.7" max="1.4" step="0.1"></label>
+          <button class="btn small" type="button" id="stopSpeech">Stop reading</button>
+        </div>
+      </div>
+      <button class="btn small primary" id="drawerBtn" type="button" aria-controls="hostDrawer" aria-expanded="false" hidden>Host panel</button>
+      <button class="btn ghost small" id="homeBtn" type="button" hidden>My games</button>
+      <button class="btn ghost small" id="signOutBtn" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <!-- Sign in -->
+  <main id="loginView" class="center" hidden>
+    <form id="loginForm" class="card" novalidate>
+      <h1>Host sign in</h1>
+      <p>Use the host account you created in Supabase.</p>
+      <label>Email <input type="email" id="emailInput" autocomplete="username" required></label>
+      <label>Password <input type="password" id="passwordInput" autocomplete="current-password" required></label>
+      <p class="err" id="loginErr" role="alert"></p>
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+    </form>
+  </main>
+
+  <!-- Home: new game + my games -->
+  <main id="homeView" class="grid-2" hidden>
+    <form id="newGameForm" class="card">
+      <h1>New game</h1>
+      <p>The storyteller invents the whole mystery. You'll get a join code to share.</p>
+      <label>Storyteller model
+        <select id="modelSelect">
+          <option value="Qwen/Qwen3.5-397B-A17B-FP8">Qwen 3.5 (397B)</option>
+          <option value="mistralai/Mistral-Small-4-119B-2603">Mistral Small 4</option>
+          <option value="meta-llama/Llama-3.3-70B-Instruct">Llama 3.3 (70B)</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="thinkInput">
+        <span>Let the model think before each scene<span class="hint">The mystery is always planned with thinking on. This is for the scenes too: slower, and may time out.</span></span>
+      </label>
+      <fieldset class="modes">
+        <legend>Content</legend>
+        <label class="check"><input type="radio" name="mode" value="campus" checked>
+          <span>Campus-friendly<span class="hint">No death, violence or horror. Spooky atmosphere at most, always with a natural explanation.</span></span>
+        </label>
+        <label class="check"><input type="radio" name="mode" value="spooky">
+          <span>Spooky allowed<span class="hint">Ghosts and eerie atmosphere, distant backstory deaths. Still no gore or graphic violence.</span></span>
+        </label>
+      </fieldset>
+      <label>Game length
+        <select id="lengthSelect">
+          <option value="8">Short (about 8 scenes)</option>
+          <option value="10" selected>Standard (about 10 scenes)</option>
+          <option value="14">Long (about 14 scenes)</option>
+        </select>
+      </label>
+      <!-- Future: theme / topics / tone / audience fields go here and are saved
+           into the game's "settings". The relay already knows how to use them. -->
+      <p class="err" id="newErr" role="alert"></p>
+      <button class="btn primary" type="submit" id="createBtn">Create game</button>
+    </form>
+    <section class="card">
+      <h1>My games</h1>
+      <ul class="games-list" id="gamesList"></ul>
+    </section>
+  </main>
+
+  <!-- Game: story | case board + chat -->
+  <main id="gameView" class="game view-story" hidden>
+    <section class="pane story-pane" aria-label="Story">
+      <div id="status" class="status" aria-live="polite"></div>
+      <div id="errorBox" class="error-box" hidden>
+        <p class="err" id="errorText"></p>
+        <button class="btn small" id="retryBtn" type="button">Try again</button>
+      </div>
+      <div class="story-scroll" id="storyScroll">
+        <div id="story" class="story"></div>
+        <p class="disclaimer-inline">Stories are generated by AI and may contain inaccurate information. Don't rely on anything in a game as fact without checking it elsewhere.</p>
+      </div>
+      <div id="action" class="action-bar"></div>
+    </section>
+    <div class="divider" id="divider" role="separator" aria-orientation="vertical" aria-label="Resize story and case board" aria-valuemin="30" aria-valuemax="70" aria-valuenow="50" tabindex="0"></div>
+    <section class="pane side-pane" aria-label="Case board and chat">
+      <div class="board-box" id="boardBox">
+        <h2 class="pane-title">Case board</h2>
+        <div id="board" class="board"></div>
+      </div>
+      <div class="chat-box" id="chatBox">
+        <button class="chat-head" id="chatToggle" type="button" aria-expanded="false" aria-controls="chatBody">
+          <span>Table talk</span> <span class="chat-count" id="chatCount"></span>
+        </button>
+        <div class="chat-body" id="chatBody">
+          <div class="chat-log" id="chatLog"></div>
+          <form id="chatForm" class="chat-form">
+            <input type="text" id="chatInput" maxlength="500" placeholder="Say something as host…" aria-label="Chat message">
+            <button class="btn" type="submit">Send</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+  <nav class="mobile-tabs" id="mobileTabs" aria-label="Game panels" hidden>
+    <button type="button" id="mTabStory" aria-selected="true">Story <span class="dot" hidden></span></button>
+    <button type="button" id="mTabBoard" aria-selected="false">Board <span class="dot" hidden></span></button>
+    <button type="button" id="mTabChat" aria-selected="false">Chat <span class="dot" hidden></span></button>
+  </nav>
+
+  <!-- Host panel -->
+  <aside class="drawer" id="hostDrawer" aria-label="Host panel" hidden>
+    <div class="drawer-head">
+      <h2>Host panel</h2>
+      <button class="btn ghost small" id="drawerClose" type="button">Close</button>
+    </div>
+    <div class="panel">
+      <h3>Invite participants</h3>
+      <p class="muted">Send this link, or the code at the top. Participants don't need an account.</p>
+      <div class="share-link">
+        <input type="text" id="shareLink" readonly aria-label="Join link">
+        <button class="btn small" type="button" id="copyBtn">Copy</button>
+      </div>
+      <label class="check" style="margin:12px 0 0"><input type="checkbox" id="allowJoin"> Let new participants join</label>
+    </div>
+    <div class="panel">
+      <h3>Hidden plan</h3>
+      <label class="check" style="margin-bottom:0"><input type="checkbox" id="showPlan"> Show the premise and plan (spoilers)</label>
+      <div id="planBox" class="plan-box" hidden></div>
+    </div>
+    <div class="panel">
+      <h3>Game</h3>
+      <p class="muted" id="modelInfo"></p>
+      <div class="row">
+        <button class="btn danger small" type="button" id="endBtn">End game</button>
+        <button class="btn small" type="button" id="drawerHome">My games</button>
+        <button class="btn small" type="button" id="drawerSignOut">Sign out</button>
+      </div>
+    </div>
+  </aside>
+
+  <footer class="disclaimer">Stories are generated by AI and may contain inaccurate information. Don't rely on anything in a game as fact without checking it elsewhere.</footer>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="common.js"></script>
+  <script src="board.js"></script>
+  <script>
+  {
+    const { $, h, sb } = G;
+    const views = { login: $("#loginView"), home: $("#homeView"), console: $("#gameView") };
+    let board = null, layoutReady = false;
+    let myId = null, gameId = null, state = null, secrets = null, stopWatching = null, lastAttempt = null, busy = false;
+    const MODE_NAMES = { campus: "Campus-friendly", spooky: "Spooky allowed" };
+    // The Edge Function's slug (set functionName in config.js if yours differs)
+    const FUNCTION_NAME = (window.GAME_CONFIG && window.GAME_CONFIG.functionName) || "storyteller";
+    const MODEL_NAMES = {
+      "Qwen/Qwen3.5-397B-A17B-FP8": "Qwen 3.5",
+      "mistralai/Mistral-Small-4-119B-2603": "Mistral Small 4",
+      "meta-llama/Llama-3.3-70B-Instruct": "Llama 3.3",
+    };
+
+    function showView(name) {
+      for (const [k, el] of Object.entries(views)) G.show(el, k === name);
+      const inGame = name === "console";
+      document.body.classList.toggle("in-game", inGame);
+      for (const sel of ["#meta", "#players", "#mobileTabs", "#voiceWrap", "#drawerBtn", "#homeBtn"]) G.show($(sel), inGame);
+      G.show($("#topActions"), name !== "login");
+      if (!inGame) { closeDrawer(); document.title = "Case File — Host console"; }
+    }
+
+    G.bindVoicePicker($("#voiceSelect"), $("#rateInput"));
+    G.bindVoiceMenu($("#voiceBtn"), $("#voicePop"));
+
+    // Host panel (a drawer from the right): invite link, hidden plan, game controls
+    const drawer = $("#hostDrawer");
+    function openDrawer() { drawer.hidden = false; $("#drawerBtn").setAttribute("aria-expanded", "true"); $("#drawerClose").focus(); }
+    function closeDrawer() { drawer.hidden = true; $("#drawerBtn").setAttribute("aria-expanded", "false"); }
+    $("#drawerBtn").addEventListener("click", () => (drawer.hidden ? openDrawer() : closeDrawer()));
+    $("#drawerClose").addEventListener("click", closeDrawer);
+    $("#drawerHome").addEventListener("click", () => { closeDrawer(); $("#homeBtn").click(); });
+    $("#drawerSignOut").addEventListener("click", () => $("#signOutBtn").click());
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !drawer.hidden) closeDrawer(); });
+    $("#stopSpeech").addEventListener("click", () => G.speech.stop());
+
+    if (!G.configured) { G.configError(); showView("login"); $("#loginBtn").disabled = true; }
+    else start();
+
+    async function start() {
+      const { data } = await sb.auth.getSession();
+      const user = data.session?.user;
+      if (!user || user.is_anonymous) return showView("login");
+      myId = user.id;
+      if (!(await checkDm())) return;
+      const saved = new URLSearchParams(location.search).get("game") || sessionStorage.getItem("mg-dm-game");
+      if (saved) openGame(saved); else openHome();
+    }
+
+    async function checkDm() {
+      const { data } = await sb.from("dms").select("user_id").eq("user_id", myId).maybeSingle();
+      if (data) return true;
+      showView("login");
+      $("#loginErr").textContent = "This account isn't set up as a host yet. Add it to the hosts list (see SETUP.md, step 4).";
+      return false;
+    }
+
+    // ---------- sign in / out ----------
+    $("#loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = $("#emailInput").value.trim(), password = $("#passwordInput").value;
+      const err = $("#loginErr");
+      err.textContent = "";
+      if (!email || !password) { err.textContent = "Enter your email and password."; return; }
+      $("#loginBtn").disabled = true;
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      $("#loginBtn").disabled = false;
+      if (error) { err.textContent = G.errMsg(error); return; }
+      myId = data.user.id;
+      if (await checkDm()) openHome();
+    });
+
+    $("#signOutBtn").addEventListener("click", async () => {
+      if (stopWatching) stopWatching();
+      if (board) { board.destroy(); board = null; }
+      sessionStorage.removeItem("mg-dm-game");
+      await sb.auth.signOut();
+      location.href = location.pathname;
+    });
+
+    $("#homeBtn").addEventListener("click", () => {
+      if (stopWatching) stopWatching();
+      if (board) { board.destroy(); board = null; }
+      sessionStorage.removeItem("mg-dm-game");
+      history.replaceState(null, "", location.pathname);
+      openHome();
+    });
+
+    // ---------- home ----------
+    const syncThink = () => {
+      const llama = $("#modelSelect").value.startsWith("meta-llama");
+      $("#thinkInput").disabled = llama;
+      if (llama) $("#thinkInput").checked = false;
+    };
+    $("#modelSelect").addEventListener("change", syncThink);
+    syncThink();
+
+    async function openHome() {
+      showView("home");
+      const list = $("#gamesList");
+      list.replaceChildren(h("li", { class: "muted" }, "Loading…"));
+      const { data, error } = await sb.from("games").select("id,code,title,status,created_at")
+        .eq("dm_id", myId).order("created_at", { ascending: false }).limit(20);
+      if (error) { list.replaceChildren(h("li", { class: "err" }, G.errMsg(error))); return; }
+      if (!data.length) { list.replaceChildren(h("li", { class: "muted" }, "No games yet.")); return; }
+      const label = { lobby: "Not started", thinking: "Writing", voting: "In progress", ended: "Finished" };
+      list.replaceChildren(...data.map((g) => h("li", {},
+        h("span", {}, h("strong", {}, g.title || "Untitled mystery"), " ",
+          h("span", { class: "muted" }, `· ${g.code} · ${label[g.status] || g.status} · ${new Date(g.created_at).toLocaleDateString("en-GB")}`)),
+        h("button", { class: "btn small", type: "button", onclick: () => openGame(g.id) }, "Open"))));
+    }
+
+    $("#newGameForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("#newErr").textContent = "";
+      $("#createBtn").disabled = true;
+      const { data, error } = await sb.rpc("create_game", {
+        p_model: $("#modelSelect").value,
+        p_reasoning: $("#thinkInput").checked ? "high" : "none",
+        p_target: Number($("#lengthSelect").value),
+        // Future custom fields (theme, topics, audience...) go in here too.
+        p_settings: { mode: document.querySelector('input[name="mode"]:checked').value },
+      });
+      if (error) { $("#createBtn").disabled = false; $("#newErr").textContent = G.errMsg(error); return; }
+      // Pick the first random premise straight away
+      await sb.functions.invoke(FUNCTION_NAME, { body: { action: "reroll", game_id: data.id } });
+      $("#createBtn").disabled = false;
+      openGame(data.id);
+    });
+
+    // ---------- console ----------
+    function openGame(id) {
+      gameId = id;
+      sessionStorage.setItem("mg-dm-game", id);
+      history.replaceState(null, "", location.pathname + "?game=" + encodeURIComponent(id));
+      showView("console");
+      $("#story").dataset.sig = "";
+      $("#chatLog").dataset.sig = "";
+      $("#players").dataset.sig = "";
+      if (stopWatching) stopWatching();
+      if (board) board.destroy();
+      board = G.initBoard({
+        root: $("#board"), gameId, myId, isDm: true, getName: () => "Host",
+        getFileName: () => "case-board-" + (state?.game?.title || state?.game?.code || "game"),
+        onActivity: () => G.layout.ping("board"),
+      });
+      if (!layoutReady) { G.layout.init({ onResize: () => board && board.resize() }); layoutReady = true; }
+      stopWatching = G.watchGame(gameId, refresh);
+      refresh();
+    }
+
+    if (G.configured) G.bindChat($("#chatForm"), $("#chatInput"), () => gameId);
+
+    let refreshing = false, again = false;
+    async function refresh() {
+      if (!gameId) return;
+      if (refreshing) { again = true; return; }
+      refreshing = true;
+      try {
+        const [all, sec] = await Promise.all([
+          G.loadAll(gameId),
+          sb.from("game_secrets").select("premise,secret").eq("game_id", gameId).maybeSingle(),
+        ]);
+        state = all;
+        secrets = sec.data || null;
+        if (!state.game) { sessionStorage.removeItem("mg-dm-game"); openHome(); return; }
+        render();
+      } catch (err) {
+        $("#status").textContent = "Connection problem: " + G.errMsg(err) + " (retrying…)";
+      } finally {
+        refreshing = false;
+        if (again) { again = false; refresh(); }
+      }
+    }
+
+    function joinLink(code) {
+      const base = location.href.replace(/[?#].*$/, "").replace(/(host|dm)\.html$/, "");
+      return base + "index.html?code=" + encodeURIComponent(code);
+    }
+
+    function render() {
+      const { game } = state;
+      $("#gameTitle").textContent = game.title || "Untitled mystery";
+      $("#gameCode").textContent = game.code;
+      document.title = (game.title || "Mystery") + " — Host console";
+      $("#shareLink").value = joinLink(game.code);
+      $("#allowJoin").checked = game.allow_join;
+      $("#modelInfo").textContent = `${MODE_NAMES[game.settings?.mode] || MODE_NAMES.campus} · ` +
+        `Storyteller: ${MODEL_NAMES[game.model] || game.model}` +
+        `${game.reasoning === "high" ? " (thinking on)" : ""} · about ${game.target_turns} scenes · now on scene ${game.current_turn}.`;
+      $("#endBtn").disabled = game.status === "ended";
+
+      const status = $("#status");
+      status.textContent = G.statusText(game, "host");
+      status.className = "status " + game.status;
+
+      G.show($("#errorBox"), !!game.last_error && game.status !== "thinking");
+      $("#errorText").textContent = game.last_error || "";
+
+      if (board) board.setLocked(game.board_locked || game.status === "ended");
+      if (G.renderStory($("#story"), state)) { G.scrollToLatest($("#story")); G.layout.ping("story"); }
+      renderAction();
+      G.renderPlayers($("#players"), state, myId);
+      G.renderChat($("#chatLog"), state, myId);
+      renderPlan();
+    }
+
+    // ---------- hidden plan (spoilers, off by default) ----------
+    const LABELS = {
+      setting: "Setting", problem: "Problem", explanation: "True explanation", puzzle_styles: "Puzzle styles",
+      cast: "Cast", title: "Title", hook: "Hook", what_really_happened: "What really happened",
+      responsible: "Responsible", clues: "Clues", red_herring: "Red herring", puzzles: "Puzzles",
+      final_deduction: "Final deduction", scene_outline: "Scene outline", content_check: "Content check",
+      description: "Description", details: "Details", who: "Who", motive: "Motive", name: "Name", role: "Role",
+      habit: "Habit", knows: "Knows", hides: "Hides", where: "Where", described_as: "Participants see",
+      meaning: "Meaning", clue: "Clue", innocent_explanation: "Innocent explanation",
+      shown_to_players: "Shown to players", answer: "Answer", hints: "Hints",
+      what_to_say_or_do: "To win", close_enough: "Close enough", mode: "Content mode",
+    };
+    function valueEl(v) {
+      if (Array.isArray(v)) return h("ol", {}, v.map((x) => h("li", {}, valueEl(x))));
+      if (v && typeof v === "object") {
+        return h("div", { class: "kv" }, Object.entries(v).map(([k, x]) =>
+          h("div", {}, h("strong", {}, (LABELS[k] || k) + ": "), valueEl(x))));
+      }
+      return h("span", {}, String(v ?? ""));
+    }
+    function renderPlan() {
+      const box = $("#planBox"), on = $("#showPlan").checked;
+      G.show(box, on);
+      const sig = on ? JSON.stringify(secrets || {}).length + ":" + (secrets?.updated_at || "") + (secrets?.secret || "").slice(0, 40) : "off";
+      if (box.dataset.sig === sig) return;
+      box.dataset.sig = sig;
+      if (!on) { box.replaceChildren(); return; }
+      const parts = [];
+      if (secrets && secrets.premise) parts.push(h("h3", {}, "Premise"), valueEl(secrets.premise));
+      if (secrets && secrets.secret) {
+        let plan;
+        try { plan = JSON.parse(secrets.secret); } catch (_) { plan = secrets.secret; }
+        parts.push(h("h3", {}, "Plan"), valueEl(plan));
+      } else {
+        parts.push(h("p", { class: "muted" }, "The plan is written when you start the story."));
+      }
+      box.replaceChildren(...parts);
+    }
+    $("#showPlan").addEventListener("change", renderPlan);
+
+    function renderAction() {
+      const box = $("#action");
+      box.classList.remove("empty");
+      const { game } = state;
+      const latest = state.turns.at(-1);
+
+      if (game.status === "lobby") {
+        const p = secrets && secrets.premise;
+        const planned = !!(secrets && secrets.secret);
+        const count = `${state.players.length} participant${state.players.length === 1 ? "" : "s"} here.`;
+        box.replaceChildren(h("div", { class: "premise" },
+          h("h2", {}, "This game's premise"),
+          p ? h("dl", {},
+                h("dt", {}, "Setting"), h("dd", {}, p.setting),
+                h("dt", {}, "Problem"), h("dd", {}, p.problem))
+            : h("p", { class: "muted" }, "No premise picked yet."),
+          h("p", { class: "muted" }, planned
+            ? `Planned as \u201c${game.title || "Untitled"}\u201d. ${count} Start when everyone's in.`
+            : `${count} Starting plans the whole mystery first (up to two minutes), then writes the opening scene. Participants only see the title until then.`),
+          h("div", { class: "row" },
+            h("button", { class: "btn", type: "button", disabled: busy, onclick: () => send({ action: "reroll" }) },
+              p ? "New premise" : "Pick a premise"),
+            h("button", { class: "btn primary", type: "button", disabled: busy || !p, onclick: startStory }, "Start the story"))));
+        return;
+      }
+
+      if (game.status === "thinking") {
+        const stuck = Date.now() - new Date(game.updated_at).getTime() > 170000;
+        box.replaceChildren(stuck ? h("div", { class: "panel" },
+          h("p", { style: "margin-top:0" }, "This is taking longer than it should. The request may have failed."),
+          h("button", { class: "btn small", type: "button", onclick: unstick }, "Unlock the game")) : "");
+        if (!stuck) box.classList.add("empty");
+        return;
+      }
+
+      if (game.status === "ended" || !latest) {
+        box.replaceChildren(h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => $("#homeBtn").click() }, "Back to my games")));
+        return;
+      }
+
+      // Voting: live tally plus decision buttons
+      const t = G.tally(state, latest.turn_no, null);
+      const list = h("div", { class: "options host-list" });
+      latest.options.forEach((opt, i) => {
+        const r = t.rows[i];
+        const pct = t.total ? Math.round((r.count / t.total) * 100) : 0;
+        list.append(h("div", { class: "option host-option" },
+          h("span", { class: "letter" }, G.LETTERS[i]),
+          h("span", {}, h("span", { class: "text" }, opt), r.names.length ? h("span", { class: "voters" }, r.names.join(", ")) : null),
+          h("span", { class: "count" }, `${r.count} vote${r.count === 1 ? "" : "s"}`),
+          h("button", { class: "btn small primary", type: "button", disabled: busy,
+            onclick: () => send({ action: "choose", choice: opt, custom: false }) }, "Go with this"),
+          h("span", { class: "bar", style: `width:${pct}%` })));
+      });
+
+      const otherInput = h("textarea", { id: "otherInput", maxlength: "500", placeholder: "e.g. We think the gardener did it, because of the muddy key." });
+      const otherErr = h("p", { class: "err", role: "alert" });
+      otherInput.addEventListener("input", () => { otherErr.textContent = ""; });
+      const other = h("form", { class: "other", onsubmit: (e) => {
+          e.preventDefault();
+          const text = otherInput.value.trim();
+          if (!text) { otherErr.textContent = "Type the group's action or answer first."; otherInput.focus(); return; }
+          send({ action: "choose", choice: text, custom: true });
+        } },
+        h("label", { for: "otherInput" }, "Other: type the group's own action, puzzle answer or question",
+          h("span", { class: "hint" }, "Use this for ideas from table talk, final solutions, or \"repeat the clue\".")),
+        otherInput, otherErr,
+        h("button", { class: "btn", type: "submit", disabled: busy }, "Send to storyteller"));
+
+      // Keep whatever the host was typing across live refreshes
+      const prev = $("#otherInput");
+      if (prev) otherInput.value = prev.value;
+      const hadFocus = document.activeElement === prev;
+      box.replaceChildren(h("p", { class: "action-head" }, `Votes: ${t.total} of ${state.players.length}`), list, other);
+      if (hadFocus) otherInput.focus();
+    }
+
+    // Plan the mystery first if needed, then write the opening scene.
+    async function startStory() {
+      if (!(secrets && secrets.secret)) {
+        const ok = await send({ action: "plan" });
+        if (!ok) return;
+        await refresh();
+      }
+      await send({ action: "start" });
+    }
+
+    async function send(payload) {
+      if (busy) return false;
+      busy = true;
+      lastAttempt = payload;
+      renderAction();
+      let ok = false;
+      try {
+        const { error } = await sb.functions.invoke(FUNCTION_NAME, { body: { ...payload, game_id: gameId } });
+        if (error) {
+          let msg = G.errMsg(error);
+          try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (_) {}
+          throw new Error(msg);
+        }
+        const other = $("#otherInput");
+        if (other && payload.custom) other.value = "";
+        ok = true;
+      } catch (err) {
+        $("#errorText").textContent = G.errMsg(err);
+        G.show($("#errorBox"), true);
+      } finally {
+        busy = false;
+        await refresh();
+      }
+      return ok;
+    }
+
+    $("#retryBtn").addEventListener("click", () => {
+      G.show($("#errorBox"), false);
+      if (state && state.game.status === "lobby") startStory();
+      else if (lastAttempt) send(lastAttempt);
+    });
+
+    async function unstick() {
+      const back = state.game.current_turn === 0 ? "lobby" : "voting";
+      const { error } = await sb.from("games").update({ status: back, last_error: "The last request didn't finish. Try again." }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+      refresh();
+    }
+
+    $("#copyBtn").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText($("#shareLink").value); $("#copyBtn").textContent = "Copied"; }
+      catch (_) { $("#shareLink").select(); $("#copyBtn").textContent = "Press Ctrl+C"; }
+      setTimeout(() => { $("#copyBtn").textContent = "Copy"; }, 2000);
+    });
+
+    $("#allowJoin").addEventListener("change", async (e) => {
+      const { error } = await sb.from("games").update({ allow_join: e.target.checked }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+    });
+
+    $("#endBtn").addEventListener("click", async () => {
+      if (!confirm("End this game for everyone? Participants will see it as finished.")) return;
+      const { error } = await sb.from("games").update({ status: "ended" }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+      refresh();
+    });
+
+    // Re-check for a stuck "thinking" state every 30 seconds
+    setInterval(() => { if (state && state.game.status === "thinking") renderAction(); }, 30000);
+  }
+  </script>
+</body>
+</html>
