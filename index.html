@@ -39,9 +39,18 @@
   <!-- Game screen -->
   <main id="gameView" class="layout" hidden>
     <section>
+      <div class="tabs" role="tablist" aria-label="Game views">
+        <button type="button" role="tab" id="tabStory" aria-controls="storyView">Story <span class="dot" hidden></span></button>
+        <button type="button" role="tab" id="tabBoard" aria-controls="boardView">Case board <span class="dot" hidden></span></button>
+      </div>
       <div id="status" class="status" aria-live="polite"></div>
-      <div id="story" class="story"></div>
-      <div id="action" class="action" aria-live="polite"></div>
+      <div id="storyView" role="tabpanel" aria-labelledby="tabStory">
+        <div id="story" class="story"></div>
+        <div id="action" class="action" aria-live="polite"></div>
+      </div>
+      <div id="boardView" role="tabpanel" aria-labelledby="tabBoard" hidden>
+        <div id="board" class="board"></div>
+      </div>
     </section>
     <aside class="side">
       <div class="panel chat">
@@ -70,11 +79,12 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
   <script src="config.js"></script>
   <script src="common.js"></script>
+  <script src="board.js"></script>
   <script>
   {
     const { $, h, sb } = G;
     const joinView = $("#joinView"), gameView = $("#gameView");
-    let gameId = null, myId = null, state = null, stopWatching = null, firstRender = true;
+    let gameId = null, myId = null, state = null, stopWatching = null, firstRender = true, board = null;
 
     // Prefill code from the link (?code=FOG-482) and name from last time
     const params = new URLSearchParams(location.search);
@@ -134,6 +144,7 @@
     $("#leaveBtn").addEventListener("click", () => {
       localStorage.removeItem("mg-game");
       if (stopWatching) stopWatching();
+      if (board) board.destroy();
       G.speech.stop();
       location.href = location.pathname;
     });
@@ -144,6 +155,12 @@
       G.show(gameView, true);
       G.show($("#meta"), true);
       G.bindChat($("#chatForm"), $("#chatInput"), () => gameId);
+      G.tabs.init((name) => { if (name === "board" && board) board.resize(); });
+      board = G.initBoard({
+        root: $("#board"), gameId, myId, isDm: false,
+        getName: () => (state && state.players.find((p) => p.user_id === myId)?.name) || localStorage.getItem("mg-name") || "Someone",
+        onActivity: () => G.tabs.ping("board"),
+      });
       stopWatching = G.watchGame(gameId, refresh);
       refresh();
     }
@@ -176,7 +193,9 @@
 
       const isNew = G.renderStory($("#story"), state);
       const latest = state.turns.at(-1);
+      if (board) board.setLocked(game.board_locked || game.status === "ended");
       if (isNew && latest) {
+        if (!firstRender) G.tabs.ping("story");
         G.scrollToLatest($("#story"));
         // Auto-read scenes that arrive while you're here (not the backlog when you first load)
         if (!firstRender && $("#autoRead").checked) G.speech.speak(latest.narration);

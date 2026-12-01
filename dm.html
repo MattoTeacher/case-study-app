@@ -78,13 +78,22 @@
   <!-- Game console -->
   <main id="consoleView" class="layout" hidden>
     <section>
+      <div class="tabs" role="tablist" aria-label="Game views">
+        <button type="button" role="tab" id="tabStory" aria-controls="storyView">Story <span class="dot" hidden></span></button>
+        <button type="button" role="tab" id="tabBoard" aria-controls="boardView">Case board <span class="dot" hidden></span></button>
+      </div>
       <div id="status" class="status" aria-live="polite"></div>
       <div id="errorBox" class="panel" hidden style="border-color:#6b3b35;margin-bottom:16px">
         <p class="err" id="errorText" style="margin-bottom:10px"></p>
         <button class="btn small" id="retryBtn" type="button">Try again</button>
       </div>
-      <div id="story" class="story"></div>
-      <div id="action" class="action"></div>
+      <div id="storyView" role="tabpanel" aria-labelledby="tabStory">
+        <div id="story" class="story"></div>
+        <div id="action" class="action"></div>
+      </div>
+      <div id="boardView" role="tabpanel" aria-labelledby="tabBoard" hidden>
+        <div id="board" class="board"></div>
+      </div>
     </section>
     <aside class="side">
       <div class="panel">
@@ -131,10 +140,12 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
   <script src="config.js"></script>
   <script src="common.js"></script>
+  <script src="board.js"></script>
   <script>
   {
     const { $, h, sb } = G;
     const views = { login: $("#loginView"), home: $("#homeView"), console: $("#consoleView") };
+    let board = null, tabsReady = false;
     let myId = null, gameId = null, state = null, secrets = null, stopWatching = null, lastAttempt = null, busy = false;
     const MODE_NAMES = { campus: "Campus-friendly", spooky: "Spooky allowed" };
     // The Edge Function's slug (set functionName in config.js if yours differs)
@@ -194,6 +205,7 @@
 
     $("#signOutBtn").addEventListener("click", async () => {
       if (stopWatching) stopWatching();
+      if (board) { board.destroy(); board = null; }
       sessionStorage.removeItem("mg-dm-game");
       await sb.auth.signOut();
       location.href = location.pathname;
@@ -201,6 +213,7 @@
 
     $("#homeBtn").addEventListener("click", () => {
       if (stopWatching) stopWatching();
+      if (board) { board.destroy(); board = null; }
       sessionStorage.removeItem("mg-dm-game");
       history.replaceState(null, "", location.pathname);
       openHome();
@@ -257,6 +270,12 @@
       $("#story").dataset.sig = "";
       $("#chatLog").dataset.sig = "";
       if (stopWatching) stopWatching();
+      if (!tabsReady) { G.tabs.init((name) => { if (name === "board" && board) board.resize(); }); tabsReady = true; }
+      if (board) board.destroy();
+      board = G.initBoard({
+        root: $("#board"), gameId, myId, isDm: true, getName: () => "DM",
+        onActivity: () => G.tabs.ping("board"),
+      });
       stopWatching = G.watchGame(gameId, refresh);
       refresh();
     }
@@ -309,7 +328,8 @@
       G.show($("#errorBox"), !!game.last_error && game.status !== "thinking");
       $("#errorText").textContent = game.last_error || "";
 
-      if (G.renderStory($("#story"), state)) G.scrollToLatest($("#story"));
+      if (board) board.setLocked(game.board_locked || game.status === "ended");
+      if (G.renderStory($("#story"), state)) { G.scrollToLatest($("#story")); G.tabs.ping("story"); }
       renderAction();
       G.renderPlayers($("#players"), state);
       G.renderChat($("#chatLog"), state, myId);

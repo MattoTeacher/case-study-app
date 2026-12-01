@@ -6,7 +6,9 @@
 
   const G = (window.G = {});
   G.configured = configured;
-  G.sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey) : null;
+  G.sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
+    realtime: { params: { eventsPerSecond: 20 } },   // room for live cursors on the case board
+  }) : null;
   G.LETTERS = ["A", "B", "C", "D"];
 
   // ---------- tiny DOM helpers (all text goes in as text, never as HTML) ----------
@@ -177,6 +179,36 @@
       case "ended": return "The case is closed. Thanks for playing!";
       default: return "";
     }
+  };
+
+  // ---------- Story / Case board tabs ----------
+  G.tabs = {
+    current: "story",
+    init(onShow) {
+      const tabs = { story: G.$("#tabStory"), board: G.$("#tabBoard") };
+      const panels = { story: G.$("#storyView"), board: G.$("#boardView") };
+      const show = (name) => {
+        this.current = name;
+        for (const k of Object.keys(tabs)) {
+          tabs[k].setAttribute("aria-selected", k === name ? "true" : "false");
+          tabs[k].tabIndex = k === name ? 0 : -1;
+          panels[k].hidden = k !== name;
+        }
+        tabs[name].querySelector(".dot").hidden = true;
+        if (onShow) onShow(name);
+      };
+      tabs.story.addEventListener("click", () => show("story"));
+      tabs.board.addEventListener("click", () => show("board"));
+      for (const t of Object.values(tabs)) t.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          const next = this.current === "story" ? "board" : "story";
+          show(next); tabs[next].focus();
+        }
+      });
+      this.ping = (name) => { if (this.current !== name) tabs[name].querySelector(".dot").hidden = false; };
+      show("story");
+    },
+    ping() {},
   };
 
   // ---------- read aloud (browser's built-in voices, free) ----------

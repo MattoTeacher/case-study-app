@@ -211,3 +211,45 @@ fieldset.modes .check { margin-bottom: 12px; }
 .plan-box ol { margin: 4px 0; padding-left: 20px; }
 .plan-box .kv > div { margin: 2px 0; }
 .plan-box strong { color: var(--ink-light); }
+
+/* ---------- tabs + case board ---------- */
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.tabs [role=tab] {
+  font: 700 1rem/1 var(--ui); color: var(--ink-muted); background: none; border: 0;
+  border-bottom: 3px solid transparent; padding: 12px 14px; min-height: 44px; cursor: pointer; margin-bottom: -1px;
+}
+.tabs [role=tab][aria-selected=true] { color: var(--ink-light); border-bottom-color: var(--amber); }
+.tabs .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); margin-left: 4px; vertical-align: middle; }
+.tabs .dot[hidden] { display: none; }
+.board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.board-tools .spacer { flex: 1; }
+.swatches { display: flex; gap: 6px; }
+.swatch {
+  width: 36px; height: 36px; border-radius: 50%; border: 3px solid var(--desk-3); background: var(--sw);
+  cursor: pointer; padding: 0;
+}
+.swatch.on { border-color: var(--amber); box-shadow: 0 0 0 2px var(--desk); }
+.swatch:disabled, .tool:disabled { opacity: .4; cursor: not-allowed; }
+.tool.on { border-color: var(--amber); color: var(--amber); }
+.board-wrap {
+  position: relative; width: 100%; border-radius: 10px; overflow: hidden;
+  background: var(--paper);
+  background-image: radial-gradient(circle, rgba(42,34,25,.13) 1px, transparent 1.2px);
+  background-size: 22px 22px; box-shadow: 0 8px 24px rgba(0,0,0,.35);
+}
+.board-canvas { display: block; touch-action: none; cursor: crosshair; }
+.board-wrap.eraser .board-canvas { cursor: cell; }
+.board-wrap.locked .board-canvas { cursor: not-allowed; }
+.cursor-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.cursor { position: absolute; transition: left .08s linear, top .08s linear; }
+.cursor .pointer {
+  position: absolute; left: -2px; top: -2px; width: 0; height: 0;
+  border-left: 7px solid var(--cc); border-right: 7px solid transparent;
+  border-top: 7px solid var(--cc); border-bottom: 7px solid transparent; transform: rotate(0deg);
+}
+.cursor .who {
+  position: absolute; left: 12px; top: 10px; white-space: nowrap; font: 700 .78rem/1 var(--ui);
+  color: #1b1408; background: var(--cc); padding: 4px 7px; border-radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) { .cursor { transition: none; } }
+.board-note { margin-top: 10px; }
