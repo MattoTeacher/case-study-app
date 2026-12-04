@@ -209,7 +209,7 @@
       const tabs = { story: G.$("#mTabStory"), board: G.$("#mTabBoard"), chat: G.$("#mTabChat") };
       this.onResize = onResize;
       // Chat open/closed is remembered (closed by default: most groups use voice).
-      this.chatOpen = localStorage.getItem("mg-chat-open") === "1";
+      this.chatOpen = localStorage.getItem("mg-chat-open") !=== "0";
       const syncChat = () => {
         const open = this.chatOpen || (this.mobile() && this.view === "chat");
         chatBox.classList.toggle("open", open);
