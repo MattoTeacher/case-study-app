@@ -386,3 +386,34 @@ body.in-game .top { flex: none; padding: 8px 16px; flex-wrap: nowrap; }
   .action-bar .host-option .count { grid-column: 2; grid-row: 2; justify-self: start; font-size: .85rem; }
   .action-bar .host-option .btn { grid-column: 3; grid-row: 1 / span 2; justify-self: end; }
 }
+
+/* ---------- v2.1 ---------- */
+.badge {
+  display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font: 700 .72rem/1.4 var(--ui);
+  background: var(--desk-3); color: var(--amber); border: 1px solid var(--line); vertical-align: middle;
+}
+.scene .badge { background: #e9dfc7; color: #8a4b12; border-color: var(--paper-edge); }
+.scene.hidden-scene { outline: 2px dashed var(--amber); outline-offset: 3px; }
+.read-ctl { display: inline-flex; gap: 6px; }
+.scene.review { border-top-color: var(--teal); opacity: 1; }
+.scene.review h3.review-headline { font: 600 1.25rem/1.3 var(--story); color: var(--paper-ink); margin: 4px 0 8px; }
+.scene.review h4 { font: 700 .9rem/1.3 var(--ui); color: var(--paper-muted); margin: 16px 0 6px; }
+.scene.review p, .scene.review li { font: 1rem/1.6 var(--story); }
+.scene.review ul { margin: 0; padding-left: 20px; }
+.muted-ink { color: var(--paper-muted); }
+.chip.host { border-color: var(--amber); }
+.chip-tag { font-size: .7rem; color: var(--amber); font-weight: 700; }
+.chip.away { opacity: .45; }
+.chip.away::before { background: transparent; border: 1px solid var(--cc); }
+.manage-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 10px; }
+.manage-list li { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 8px; }
+.manage-list li.away { opacity: .7; }
+.who-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; }
+.dot-on { width: 9px; height: 9px; border-radius: 50%; background: var(--cc); flex: none; }
+.manage-list .row { gap: 6px; }
+.log-box { margin: 0 0 12px; }
+.log-box summary { cursor: pointer; color: var(--ink-muted); font-weight: 700; }
+.log-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: .88rem; }
+.log-list li.fail strong { color: var(--red); }
+.log-err { display: block; color: var(--red); font-size: .82rem; }
+.drawer .check .hint { display: block; }

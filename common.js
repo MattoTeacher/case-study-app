@@ -39,37 +39,53 @@
   G.errMsg = (e) => (e && (e.message || e.error_description || e.error)) || String(e);
 
   // ---------- data ----------
-  G.loadAll = async (gameId) => {
+  G.loadAll = async (gameId, opts = {}) => {
     const sb = G.sb;
-    const [game, players, turns, votes, chat] = await Promise.all([
+    const [game, players, turns, votes, chat, review] = await Promise.all([
       sb.from("games").select("*").eq("id", gameId).maybeSingle(),
-      sb.from("players").select("user_id,name,joined_at").eq("game_id", gameId).order("joined_at"),
+      sb.from("players").select("user_id,name,joined_at,muted,board_blocked").eq("game_id", gameId).order("joined_at"),
       sb.from("turns").select("*").eq("game_id", gameId).order("turn_no"),
       sb.from("votes").select("turn_no,user_id,option_index").eq("game_id", gameId),
       sb.from("chat").select("id,user_id,name,body,created_at").eq("game_id", gameId)
         .order("created_at", { ascending: false }).limit(200),
+      sb.from("case_reviews").select("review").eq("game_id", gameId).maybeSingle(),
     ]);
     for (const r of [game, players, turns, votes, chat]) if (r.error) throw r.error;
-    return {
+    const state = {
       game: game.data,
       players: players.data || [],
       turns: turns.data || [],
       votes: votes.data || [],
       chat: (chat.data || []).reverse(),
+      review: review.data ? review.data.review : null,
+      tallyCounts: null,
     };
+    // When voting is anonymous, participants only get counts, never names.
+    if (!opts.host && state.game && state.game.votes_anonymous && state.game.current_turn) {
+      const { data } = await sb.rpc("vote_tally", { g: gameId, t: state.game.current_turn });
+      state.tallyCounts = data || [];
+    }
+    return state;
   };
 
   // Live updates: any change to this game's rows triggers a (debounced) refresh.
   // A slow poll runs as well, in case a live message is ever missed.
-  G.watchGame = (gameId, refresh) => {
+  G.watchGame = (gameId, refresh, { myId, onPresence } = {}) => {
     let timer = null;
     const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 150); };
-    const ch = G.sb.channel("game-" + gameId);
+    const ch = G.sb.channel("game-" + gameId, { config: { presence: { key: myId || "anon" } } });
+    // Presence: who has the game open right now (greys out people who've gone).
+    ch.on("presence", { event: "sync" }, () => {
+      const ids = new Set(Object.values(ch.presenceState()).flat().map((p) => p.user_id));
+      if (onPresence) onPresence(ids);
+    });
     const tables = [["games", "id"], ["players", "game_id"], ["turns", "game_id"], ["votes", "game_id"], ["chat", "game_id"]];
     for (const [table, col] of tables) {
       ch.on("postgres_changes", { event: "*", schema: "public", table, filter: `${col}=eq.${gameId}` }, soon);
     }
-    ch.subscribe((status) => { if (status === "SUBSCRIBED") soon(); });
+    ch.subscribe((status) => {
+      if (status === "SUBSCRIBED") { soon(); if (myId) ch.track({ user_id: myId }); }
+    });
     const poll = setInterval(refresh, 20000);
     return () => { clearInterval(poll); G.sb.removeChannel(ch); };
   };
@@ -81,11 +97,15 @@
     let mine = null;
     for (const v of state.votes) {
       if (v.turn_no !== turnNo || !rows[v.option_index]) continue;
+      if (v.user_id === myId) mine = v.option_index;
+      if (state.tallyCounts) continue;          // anonymous: counts come from the tally
       rows[v.option_index].count++;
       rows[v.option_index].names.push(names[v.user_id] || "Someone");
-      if (v.user_id === myId) mine = v.option_index;
     }
-    return { rows, mine, total: rows.reduce((a, r) => a + r.count, 0) };
+    if (state.tallyCounts) {
+      for (const c of state.tallyCounts) if (rows[c.option_index]) rows[c.option_index].count = c.votes;
+    }
+    return { rows, mine, total: rows.reduce((a, r) => a + r.count, 0), anonymous: !!state.tallyCounts };
   };
 
   // ---------- story rendering (shared by both pages) ----------
@@ -104,7 +124,7 @@
 
   G.renderStory = (container, state) => {
     const { game, turns } = state;
-    const sig = turns.map((t) => `${t.turn_no}:${t.chosen || ""}`).join("|") + "|" + (game && game.status);
+    const sig = turns.map((t) => `${t.turn_no}:${t.chosen || ""}:${t.hidden ? 1 : 0}`).join("|") + "|" + (game && game.status) + "|" + (state.review ? 1 : 0);
     if (container.dataset.sig === sig) return false;
     const isNew = turns.length > Number(container.dataset.count || 0);
     container.dataset.sig = sig;
@@ -113,13 +133,11 @@
 
     turns.forEach((t, i) => {
       const latest = i === turns.length - 1;
-      const card = G.h("article", { class: "scene" + (latest ? " latest" : "") + (t.is_final ? " final" : "") },
+      const card = G.h("article", { class: "scene" + (latest ? " latest" : "") + (t.is_final ? " final" : "") + (t.hidden ? " hidden-scene" : "") },
         G.h("header", { class: "scene-head" },
-          G.h("span", { class: "scene-no" }, t.is_final ? "Final scene" : `Scene ${t.turn_no}`),
-          G.speech.supported ? G.h("button", {
-            class: "btn ghost small", type: "button", "aria-label": `Read scene ${t.turn_no} aloud`,
-            onclick: () => G.speech.toggle(t.narration),
-          }, "Read aloud") : null),
+          G.h("span", { class: "scene-no" }, t.is_final ? "Final scene" : `Scene ${t.turn_no}`,
+            t.hidden ? G.h("span", { class: "badge" }, "Hidden from participants") : null),
+          G.speech.controls("scene-" + t.turn_no, t.narration)),
         G.narrationEl(t.narration));
       const settled = t.chosen && !(latest && game && game.status === "voting");
       if (settled) {
@@ -129,7 +147,37 @@
       }
       container.append(card);
     });
+    if (state.review) container.append(G.reviewEl(state.review));
     return isNew;
+  };
+
+  // The case review card shown after the final scene.
+  G.reviewEl = (r) => {
+    const h = G.h;
+    const list = (items, fn) => (Array.isArray(items) && items.length ? h("ul", {}, items.map((x) => h("li", {}, fn(x)))) : h("p", { class: "muted-ink" }, "None."));
+    const text = (v) => (v == null ? "" : String(v));
+    const parts = [
+      h("header", { class: "scene-head" }, h("span", { class: "scene-no" }, "Case review"),
+        G.speech.controls("review", [r.headline, r.what_happened].filter(Boolean).join("\n"))),
+      h("h3", { class: "review-headline" }, text(r.headline)),
+      h("p", {}, text(r.what_happened)),
+      h("h4", {}, "Clues you found"),
+      list(r.clues_found, (c) => [h("strong", {}, text(c.clue)), c.meaning ? " — " + text(c.meaning) : ""]),
+      h("h4", {}, "Clues you missed"),
+      list(r.clues_missed, (c) => [h("strong", {}, text(c.clue)), c.where ? ` (${text(c.where)})` : "", c.meaning ? " — " + text(c.meaning) : ""]),
+    ];
+    if (r.red_herring && r.red_herring.clue) {
+      parts.push(h("h4", {}, "The red herring"),
+        h("p", {}, h("strong", {}, text(r.red_herring.clue)), r.red_herring.fell_for_it ? " (it fooled you) " : " ",
+          "— ", text(r.red_herring.explanation)));
+    }
+    if (Array.isArray(r.puzzles) && r.puzzles.length) {
+      parts.push(h("h4", {}, "Puzzles"),
+        list(r.puzzles, (p) => [h("strong", {}, text(p.puzzle)), p.solved ? " — solved" : " — not solved", p.note ? ". " + text(p.note) : ""]));
+    }
+    if (r.other_routes) parts.push(h("h4", {}, "Another way it could have gone"), h("p", {}, text(r.other_routes)));
+    if (r.standout_moment) parts.push(h("h4", {}, "Best moment"), h("p", {}, text(r.standout_moment)));
+    return h("article", { class: "scene review" }, parts);
   };
 
   G.scrollToLatest = (container) => {
@@ -145,14 +193,21 @@
     return NAME_COLOURS[Math.abs(x) % NAME_COLOURS.length];
   };
 
-  // Participants as coloured name chips in the top bar.
-  G.renderPlayers = (ul, state, myId) => {
-    const sig = state.players.map((p) => p.user_id + p.name).join("|");
+  // Host + participants as coloured name chips in the top bar.
+  // Anyone not currently connected is greyed out.
+  G.renderPlayers = (ul, state, myId, online) => {
+    const g = state.game || {};
+    const hostName = (g.host_name || "").trim() || "Host";
+    const people = [{ user_id: g.dm_id, name: hostName, host: true }, ...state.players];
+    const isOn = (id) => !online || online.has(id);
+    const sig = people.map((p) => p.user_id + p.name + (isOn(p.user_id) ? 1 : 0)).join("|");
     if (ul.dataset.sig === sig) return;
     ul.dataset.sig = sig;
-    ul.replaceChildren(...(state.players.length
-      ? state.players.map((p) => G.h("li", { class: "chip" + (p.user_id === myId ? " me" : ""), style: `--cc:${G.nameColour(p.user_id)}`, title: p.user_id === myId ? "You" : null }, p.name))
-      : [G.h("li", { class: "chip empty" }, "No participants yet")]));
+    ul.replaceChildren(...people.map((p) => G.h("li", {
+      class: "chip" + (p.user_id === myId ? " me" : "") + (p.host ? " host" : "") + (isOn(p.user_id) ? "" : " away"),
+      style: `--cc:${G.nameColour(p.user_id)}`,
+      title: (p.user_id === myId ? "You" : p.name) + (p.host ? " (host)" : "") + (isOn(p.user_id) ? "" : " — not connected"),
+    }, p.name, p.host ? G.h("span", { class: "chip-tag" }, "host") : null)));
   };
 
   G.renderChat = (log, state, myId) => {
@@ -185,15 +240,18 @@
     });
   };
 
-  G.statusText = (game, role) => {
+  G.statusText = (game, role, opts = {}) => {
     if (!game) return "";
     switch (game.status) {
       case "lobby": return role === "host" ? "Waiting to start. Doodle on the case board while people arrive." : "Waiting for the host to start the story. Try the case board while you wait.";
       case "thinking": return game.current_turn === 0
         ? (game.title ? "The storyteller is writing the opening scene…" : "The storyteller is planning the mystery. This can take up to two minutes…")
         : "The storyteller is writing the next scene…";
-      case "voting": return role === "host" ? "Participants are voting. Pick the option to go with, or type your own." : "Vote for what the group does next. The host makes the final call.";
-      case "ended": return "The case is closed. Thanks for playing!";
+      case "voting": {
+        if (opts.hidden) return role === "host" ? "Scene 1 is ready and hidden from participants. Reveal it when everyone's here." : "The host is getting ready. The story will appear here when it starts.";
+        return role === "host" ? "Participants are voting. Pick the option to go with, or type your own." : "Vote for what the group does next. The host makes the final call.";
+      }
+      case "ended": return "The case is closed. Thanks for playing! The case review is at the end of the story.";
       default: return "";
     }
   };
@@ -208,7 +266,7 @@
       const game = G.$("#gameView"), chatBox = G.$("#chatBox"), toggle = G.$("#chatToggle");
       const tabs = { story: G.$("#mTabStory"), board: G.$("#mTabBoard"), chat: G.$("#mTabChat") };
       this.onResize = onResize;
-      // Chat open/closed is remembered (closed by default: most groups use voice).
+      // Chat open/closed is remembered (open by default).
       this.chatOpen = localStorage.getItem("mg-chat-open") !== "0";
       const syncChat = () => {
         const open = this.chatOpen || (this.mobile() && this.view === "chat");
@@ -300,7 +358,9 @@
     supported: "speechSynthesis" in window,
     voiceName: localStorage.getItem("mg-voice") || "",
     rate: Number(localStorage.getItem("mg-rate") || 1),
-    speaking: false,
+    current: null,     // key of what is being read (e.g. "scene-3")
+    paused: false,
+    token: 0,
     voices() {
       if (!this.supported) return [];
       return speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
@@ -309,22 +369,43 @@
       const vs = this.voices();
       return vs.find((v) => v.name === this.voiceName) || vs.find((v) => /en-GB/i.test(v.lang)) || vs[0] || null;
     },
-    speak(text) {
+    speak(text, key) {
       if (!this.supported) return;
       speechSynthesis.cancel();
+      const my = ++this.token;
       const voice = this.pickVoice();
-      const chunks = String(text).split(/\n+/).map((s) => s.trim()).filter(Boolean);
+      const chunks = String(text).split(/\n+/).map((x) => x.trim()).filter(Boolean);
       chunks.forEach((chunk, i) => {
         const u = new SpeechSynthesisUtterance(chunk);
         if (voice) u.voice = voice;
         u.rate = this.rate;
-        if (i === chunks.length - 1) u.onend = () => { this.speaking = false; };
+        if (i === chunks.length - 1) u.onend = () => { if (this.token === my) { this.current = null; this.paused = false; this.notify(); } };
         speechSynthesis.speak(u);
       });
-      this.speaking = true;
+      this.current = key || "any"; this.paused = false;
+      this.notify();
     },
-    stop() { if (this.supported) speechSynthesis.cancel(); this.speaking = false; },
-    toggle(text) { if (this.supported && speechSynthesis.speaking) this.stop(); else this.speak(text); },
+    pause() { if (this.supported) speechSynthesis.pause(); this.paused = true; this.notify(); },
+    resume() { if (this.supported) speechSynthesis.resume(); this.paused = false; this.notify(); },
+    stop() { this.token++; if (this.supported) speechSynthesis.cancel(); this.current = null; this.paused = false; this.notify(); },
+    // A small control group per scene: Read aloud, or Pause/Resume + Stop while that scene is being read.
+    controls(key, text) {
+      if (!this.supported) return null;
+      const el = G.h("span", { class: "read-ctl" });
+      el.dataset.key = key;
+      el._text = text;
+      this.paint(el);
+      return el;
+    },
+    paint(el) {
+      const key = el.dataset.key, mine = this.current === key, h = G.h;
+      el.replaceChildren(...(mine
+        ? [h("button", { class: "btn ghost small", type: "button", onclick: () => (this.paused ? this.resume() : this.pause()) }, this.paused ? "Resume" : "Pause"),
+           h("button", { class: "btn ghost small", type: "button", onclick: () => this.stop() }, "Stop")]
+        : [h("button", { class: "btn ghost small", type: "button", "aria-label": "Read this aloud", onclick: () => this.speak(el._text, key) }, "Read aloud")]));
+    },
+    notify() { document.querySelectorAll(".read-ctl").forEach((el) => this.paint(el)); },
+    toggle(text) { if (this.current) this.stop(); else this.speak(text); },
   };
 
   // Fills a <select> with available English voices and wires up saving the choice.

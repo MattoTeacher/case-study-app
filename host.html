@@ -50,6 +50,10 @@
     <form id="newGameForm" class="card">
       <h1>New game</h1>
       <p>The storyteller invents the whole mystery. You'll get a join code to share.</p>
+      <label>Your name
+        <span class="hint">Shown to participants in chat, on the board and in the name list.</span>
+        <input type="text" id="hostNameInput" maxlength="30" autocomplete="nickname" required>
+      </label>
       <label>Storyteller model
         <select id="modelSelect">
           <option value="Qwen/Qwen3.5-397B-A17B-FP8">Qwen 3.5 (397B)</option>
@@ -109,12 +113,12 @@
       </div>
       <div class="chat-box" id="chatBox">
         <button class="chat-head" id="chatToggle" type="button" aria-expanded="false" aria-controls="chatBody">
-          <span>Group Chat</span> <span class="chat-count" id="chatCount"></span>
+          <span>Chat</span> <span class="chat-count" id="chatCount"></span>
         </button>
         <div class="chat-body" id="chatBody">
           <div class="chat-log" id="chatLog"></div>
           <form id="chatForm" class="chat-form">
-            <input type="text" id="chatInput" maxlength="500" placeholder="Say something as host…" aria-label="Chat message">
+            <input type="text" id="chatInput" maxlength="500" placeholder="Say something…" aria-label="Chat message">
             <button class="btn" type="submit">Send</button>
           </form>
         </div>
@@ -143,6 +147,19 @@
       <label class="check" style="margin:12px 0 0"><input type="checkbox" id="allowJoin"> Let new participants join</label>
     </div>
     <div class="panel">
+      <h3>You</h3>
+      <form class="share-link" id="hostNameForm">
+        <input type="text" id="hostNameEdit" maxlength="30" aria-label="Your name as host">
+        <button class="btn small" type="submit">Save</button>
+      </form>
+    </div>
+    <div class="panel">
+      <h3>Participants</h3>
+      <label class="check"><input type="checkbox" id="showVoterNames"> <span>Show participants who voted for what<span class="hint">Off: participants only see vote counts. You always see names.</span></span></label>
+      <ul class="manage-list" id="manageList"></ul>
+      <p class="muted small-note">Someone removed and blocked can't rejoin this game from the same browser. To stop new joiners entirely, untick "Let new participants join" above.</p>
+    </div>
+    <div class="panel">
       <h3>Hidden plan</h3>
       <label class="check" style="margin-bottom:0"><input type="checkbox" id="showPlan"> Show the premise and plan (spoilers)</label>
       <div id="planBox" class="plan-box" hidden></div>
@@ -150,6 +167,7 @@
     <div class="panel">
       <h3>Game</h3>
       <p class="muted" id="modelInfo"></p>
+      <details class="log-box"><summary>Recent storyteller requests</summary><ul class="log-list" id="logList"></ul></details>
       <div class="row">
         <button class="btn danger small" type="button" id="endBtn">End game</button>
         <button class="btn small" type="button" id="drawerHome">My games</button>
@@ -167,7 +185,7 @@
   {
     const { $, h, sb } = G;
     const views = { login: $("#loginView"), home: $("#homeView"), console: $("#gameView") };
-    let board = null, layoutReady = false;
+    let board = null, layoutReady = false, online = null, reviewBusy = false, logRows = [];
     let myId = null, gameId = null, state = null, secrets = null, stopWatching = null, lastAttempt = null, busy = false;
     const MODE_NAMES = { campus: "Campus-friendly", spooky: "Spooky allowed" };
     // The Edge Function's slug (set functionName in config.js if yours differs)
@@ -277,9 +295,13 @@
         h("button", { class: "btn small", type: "button", onclick: () => openGame(g.id) }, "Open"))));
     }
 
+    $("#hostNameInput").value = localStorage.getItem("mg-host-name") || "";
     $("#newGameForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       $("#newErr").textContent = "";
+      const hostName = $("#hostNameInput").value.trim();
+      if (!hostName) { $("#newErr").textContent = "Enter the name participants will see for you."; $("#hostNameInput").focus(); return; }
+      localStorage.setItem("mg-host-name", hostName);
       $("#createBtn").disabled = true;
       const { data, error } = await sb.rpc("create_game", {
         p_model: $("#modelSelect").value,
@@ -289,6 +311,7 @@
         p_settings: { mode: document.querySelector('input[name="mode"]:checked').value },
       });
       if (error) { $("#createBtn").disabled = false; $("#newErr").textContent = G.errMsg(error); return; }
+      await sb.from("games").update({ host_name: hostName }).eq("id", data.id);
       // Pick the first random premise straight away
       await sb.functions.invoke(FUNCTION_NAME, { body: { action: "reroll", game_id: data.id } });
       $("#createBtn").disabled = false;
@@ -307,12 +330,14 @@
       if (stopWatching) stopWatching();
       if (board) board.destroy();
       board = G.initBoard({
-        root: $("#board"), gameId, myId, isDm: true, getName: () => "Host",
+        root: $("#board"), gameId, myId, isDm: true, getName: () => (state?.game?.host_name || "").trim() || "Host",
         getFileName: () => "case-board-" + (state?.game?.title || state?.game?.code || "game"),
         onActivity: () => G.layout.ping("board"),
       });
       if (!layoutReady) { G.layout.init({ onResize: () => board && board.resize() }); layoutReady = true; }
-      stopWatching = G.watchGame(gameId, refresh);
+      stopWatching = G.watchGame(gameId, refresh, {
+        myId, onPresence: (ids) => { online = ids; if (state) { G.renderPlayers($("#players"), state, myId, online); renderManage(); } },
+      });
       refresh();
     }
 
@@ -324,12 +349,15 @@
       if (refreshing) { again = true; return; }
       refreshing = true;
       try {
-        const [all, sec] = await Promise.all([
-          G.loadAll(gameId),
+        const [all, sec, logs] = await Promise.all([
+          G.loadAll(gameId, { host: true }),
           sb.from("game_secrets").select("premise,secret").eq("game_id", gameId).maybeSingle(),
+          sb.from("game_log").select("action,ms,ok,error,created_at,mode,model").eq("game_id", gameId)
+            .order("created_at", { ascending: false }).limit(8),
         ]);
         state = all;
         secrets = sec.data || null;
+        logRows = logs.data || [];
         if (!state.game) { sessionStorage.removeItem("mg-dm-game"); openHome(); return; }
         render();
       } catch (err) {
@@ -356,9 +384,12 @@
         `Storyteller: ${MODEL_NAMES[game.model] || game.model}` +
         `${game.reasoning === "high" ? " (thinking on)" : ""} · about ${game.target_turns} scenes · now on scene ${game.current_turn}.`;
       $("#endBtn").disabled = game.status === "ended";
+      $("#showVoterNames").checked = !game.votes_anonymous;
+      if (document.activeElement !== $("#hostNameEdit")) $("#hostNameEdit").value = game.host_name || "";
 
+      const latestTurn = state.turns.at(-1);
       const status = $("#status");
-      status.textContent = G.statusText(game, "host");
+      status.textContent = G.statusText(game, "host", { hidden: game.status === "voting" && !!(latestTurn && latestTurn.hidden) });
       status.className = "status " + game.status;
 
       G.show($("#errorBox"), !!game.last_error && game.status !== "thinking");
@@ -367,10 +398,76 @@
       if (board) board.setLocked(game.board_locked || game.status === "ended");
       if (G.renderStory($("#story"), state)) { G.scrollToLatest($("#story")); G.layout.ping("story"); }
       renderAction();
-      G.renderPlayers($("#players"), state, myId);
+      G.renderPlayers($("#players"), state, myId, online);
       G.renderChat($("#chatLog"), state, myId);
       renderPlan();
+      renderManage();
+      renderLog();
+      // The final scene is in: write the case review (once).
+      if (game.status === "ended" && !state.review && !reviewBusy && state.turns.some((t) => t.is_final)) requestReview();
     }
+
+    // ---------- participants: mute, drawing, remove ----------
+    function renderManage() {
+      const ul = $("#manageList");
+      if (!state) return;
+      if (!state.players.length) { ul.replaceChildren(h("li", { class: "muted" }, "No participants yet.")); return; }
+      ul.replaceChildren(...state.players.map((p) => {
+        const here = !online || online.has(p.user_id);
+        return h("li", { class: here ? "" : "away" },
+          h("span", { class: "who-line" }, h("span", { class: "dot-on", style: `--cc:${G.nameColour(p.user_id)}` }), p.name,
+            here ? null : h("span", { class: "muted" }, " (not connected)"),
+            p.muted ? h("span", { class: "badge" }, "muted") : null,
+            p.board_blocked ? h("span", { class: "badge" }, "no drawing") : null),
+          h("span", { class: "row" },
+            h("button", { class: "btn small", type: "button", onclick: () => setFlags(p, !p.muted, p.board_blocked) }, p.muted ? "Unmute" : "Mute"),
+            h("button", { class: "btn small", type: "button", onclick: () => setFlags(p, p.muted, !p.board_blocked) }, p.board_blocked ? "Allow drawing" : "Stop drawing"),
+            h("button", { class: "btn small", type: "button", onclick: () => removeP(p, false) }, "Remove"),
+            h("button", { class: "btn small danger", type: "button", onclick: () => removeP(p, true) }, "Remove and block")));
+      }));
+    }
+    async function setFlags(p, muted, blocked) {
+      const { error } = await sb.rpc("set_player_flags", { g: gameId, u: p.user_id, p_muted: muted, p_board_blocked: blocked });
+      if (error) alert(G.errMsg(error));
+      refresh();
+    }
+    async function removeP(p, block) {
+      const msg = block
+        ? `Remove ${p.name} and stop them rejoining this game?`
+        : `Remove ${p.name}? They can rejoin with the code if new participants are allowed.`;
+      if (!confirm(msg)) return;
+      const { error } = await sb.rpc("remove_player", { g: gameId, u: p.user_id, p_block: block });
+      if (error) alert(G.errMsg(error));
+      refresh();
+    }
+
+    // ---------- recent storyteller requests (timings and errors) ----------
+    function renderLog() {
+      const names = { plan: "Plan the mystery", start: "Write scene 1", choose: "Write next scene", review: "Write case review" };
+      $("#logList").replaceChildren(...(logRows.length ? logRows.map((l) => h("li", { class: l.ok ? "" : "fail" },
+        h("strong", {}, names[l.action] || l.action), ` · ${l.ok ? "done" : "failed"} in ${Math.round((l.ms || 0) / 1000)}s`,
+        ` · ${new Date(l.created_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`,
+        l.error ? h("span", { class: "log-err" }, l.error) : null)) : [h("li", { class: "muted" }, "Nothing yet.")]));
+    }
+
+    async function requestReview() {
+      reviewBusy = true;
+      renderAction();
+      try {
+        const { error } = await sb.functions.invoke(FUNCTION_NAME, { body: { action: "review", game_id: gameId } });
+        if (error) {
+          let msg = G.errMsg(error);
+          try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (_) {}
+          throw new Error(msg);
+        }
+      } catch (err) {
+        reviewFailed = G.errMsg(err);
+      } finally {
+        reviewBusy = false;
+        await refresh();
+      }
+    }
+    let reviewFailed = "";
 
     // ---------- hidden plan (spoilers, off by default) ----------
     const LABELS = {
@@ -430,11 +527,11 @@
             : h("p", { class: "muted" }, "No premise picked yet."),
           h("p", { class: "muted" }, planned
             ? `Planned as \u201c${game.title || "Untitled"}\u201d. ${count} Start when everyone's in.`
-            : `${count} Starting plans the whole mystery first (up to two minutes), then writes the opening scene. Participants only see the title until then.`),
+            : `${count} Starting plans the whole mystery (up to two minutes), then writes scene 1. Scene 1 stays hidden until you reveal it, so you can do this before anyone arrives.`),
           h("div", { class: "row" },
             h("button", { class: "btn", type: "button", disabled: busy, onclick: () => send({ action: "reroll" }) },
               p ? "New premise" : "Pick a premise"),
-            h("button", { class: "btn primary", type: "button", disabled: busy || !p, onclick: startStory }, "Start the story"))));
+            h("button", { class: "btn primary", type: "button", disabled: busy || !p, onclick: startStory }, "Prepare the story"))));
         return;
       }
 
@@ -448,7 +545,29 @@
       }
 
       if (game.status === "ended" || !latest) {
-        box.replaceChildren(h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => $("#homeBtn").click() }, "Back to my games")));
+        const bits = [];
+        if (game.status === "ended" && !state.review) {
+          if (reviewBusy) bits.push(h("p", { class: "action-head" }, "Writing the case review…"));
+          else if (reviewFailed) bits.push(h("p", { class: "err" }, "The case review didn't come through: " + reviewFailed),
+            h("button", { class: "btn small primary", type: "button", onclick: () => { reviewFailed = ""; requestReview(); } }, "Try the case review again"));
+          else if (state.turns.some((t) => t.is_final)) bits.push(h("button", { class: "btn small primary", type: "button", onclick: requestReview }, "Write the case review"));
+        }
+        bits.push(h("button", { class: "btn", type: "button", onclick: () => $("#homeBtn").click() }, "Back to my games"));
+        box.replaceChildren(h("div", { class: "row" }, ...bits));
+        return;
+      }
+
+      // Scene 1 is prepared in advance and hidden until the host reveals it.
+      if (latest.hidden) {
+        box.replaceChildren(h("div", { class: "premise" },
+          h("h2", {}, "Scene 1 is ready"),
+          h("p", { class: "muted" }, `Participants can't see it yet. Read it through if you like, then reveal it when everyone's here. ${state.players.length} participant${state.players.length === 1 ? "" : "s"} here now.`),
+          h("div", { class: "row" },
+            h("button", { class: "btn primary", type: "button", onclick: async () => {
+              const { error } = await sb.rpc("reveal_turn", { g: gameId, t: latest.turn_no });
+              if (error) alert(G.errMsg(error));
+              refresh();
+            } }, "Reveal scene 1 to everyone"))));
         return;
       }
 
@@ -477,7 +596,7 @@
           send({ action: "choose", choice: text, custom: true });
         } },
         h("label", { for: "otherInput" }, "Other: type the group's own action, puzzle answer or question",
-          h("span", { class: "hint" }, "Use this for ideas from table talk, final solutions, or \"repeat the clue\".")),
+          h("span", { class: "hint" }, "Use this for ideas from chat or discussion, final solutions, or \"repeat the clue\".")),
         otherInput, otherErr,
         h("button", { class: "btn", type: "submit", disabled: busy }, "Send to storyteller"));
 
@@ -542,6 +661,21 @@
       try { await navigator.clipboard.writeText($("#shareLink").value); $("#copyBtn").textContent = "Copied"; }
       catch (_) { $("#shareLink").select(); $("#copyBtn").textContent = "Press Ctrl+C"; }
       setTimeout(() => { $("#copyBtn").textContent = "Copy"; }, 2000);
+    });
+
+    $("#hostNameForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("#hostNameEdit").value.trim();
+      if (!name) { alert("Enter a name first."); return; }
+      localStorage.setItem("mg-host-name", name);
+      const { error } = await sb.from("games").update({ host_name: name }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+      $("#hostNameEdit").blur();
+      refresh();
+    });
+    $("#showVoterNames").addEventListener("change", async (e) => {
+      const { error } = await sb.from("games").update({ votes_anonymous: !e.target.checked }).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
     });
 
     $("#allowJoin").addEventListener("change", async (e) => {

@@ -65,7 +65,7 @@
       </div>
       <div class="chat-box" id="chatBox">
         <button class="chat-head" id="chatToggle" type="button" aria-expanded="false" aria-controls="chatBody">
-          <span>Group Chat</span> <span class="chat-count" id="chatCount"></span>
+          <span>Chat</span> <span class="chat-count" id="chatCount"></span>
         </button>
         <div class="chat-body" id="chatBody">
           <div class="chat-log" id="chatLog"></div>
@@ -92,7 +92,7 @@
   {
     const { $, h, sb } = G;
     const joinView = $("#joinView"), gameView = $("#gameView");
-    let gameId = null, myId = null, state = null, stopWatching = null, firstRender = true, board = null;
+    let gameId = null, myId = null, state = null, stopWatching = null, firstRender = true, board = null, online = null;
 
     // Prefill code from the link (?code=FOG-482) and name from last time
     const params = new URLSearchParams(location.search);
@@ -101,6 +101,9 @@
     G.bindVoicePicker($("#voiceSelect"), $("#rateInput"));
     G.bindVoiceMenu($("#voiceBtn"), $("#voicePop"));
     $("#stopSpeech").addEventListener("click", () => G.speech.stop());
+
+    const goneMsg = sessionStorage.getItem("mg-gone");
+    if (goneMsg) { $("#joinErr").textContent = goneMsg; sessionStorage.removeItem("mg-gone"); }
 
     if (!G.configured) { G.configError(); $("#joinBtn").disabled = true; }
     else resume();
@@ -148,7 +151,9 @@
       }
     });
 
-    $("#leaveBtn").addEventListener("click", () => {
+    $("#leaveBtn").addEventListener("click", async () => {
+      if (!confirm("Leave this game? You can rejoin with the code while it's running.")) return;
+      if (gameId) await sb.rpc("leave_game", { g: gameId });
       localStorage.removeItem("mg-game");
       if (stopWatching) stopWatching();
       if (board) board.destroy();
@@ -170,7 +175,9 @@
         onActivity: () => G.layout.ping("board"),
       });
       G.layout.init({ onResize: () => board && board.resize() });
-      stopWatching = G.watchGame(gameId, refresh);
+      stopWatching = G.watchGame(gameId, refresh, {
+        myId, onPresence: (ids) => { online = ids; if (state) G.renderPlayers($("#players"), state, myId, online); },
+      });
       refresh();
     }
 
@@ -180,7 +187,13 @@
       refreshing = true;
       try {
         state = await G.loadAll(gameId);
-        if (!state.game) { localStorage.removeItem("mg-game"); location.href = location.pathname; return; }
+        if (!state.game) {
+          // The game is gone, or the host removed us.
+          localStorage.removeItem("mg-game");
+          sessionStorage.setItem("mg-gone", "You're no longer in that game. The host may have removed you, or the game was deleted.");
+          location.href = location.pathname;
+          return;
+        }
         render();
       } catch (err) {
         $("#status").textContent = "Connection problem: " + G.errMsg(err) + " (retrying…)";
@@ -197,12 +210,15 @@
       document.title = (game.title || "Mystery") + " — Case File";
 
       const status = $("#status");
-      status.textContent = G.statusText(game, "participant");
+      status.textContent = G.statusText(game, "participant", { hidden: game.status === "voting" && game.current_turn > 0 && !state.turns.some((t) => t.turn_no === game.current_turn) });
       status.className = "status " + game.status;
+      const me = state.players.find((p) => p.user_id === myId) || {};
 
       const isNew = G.renderStory($("#story"), state);
       const latest = state.turns.at(-1);
-      if (board) board.setLocked(game.board_locked || game.status === "ended");
+      if (board) board.setLocked(game.board_locked || game.status === "ended" || me.board_blocked, me.board_blocked ? "blocked" : game.status === "ended" ? "ended" : "");
+      $("#chatInput").disabled = !!me.muted;
+      $("#chatInput").placeholder = me.muted ? "The host has muted your chat" : "Say something…";
       if (isNew && latest) {
         if (!firstRender) G.layout.ping("story");
         G.scrollToLatest($("#story"));
@@ -210,7 +226,7 @@
       firstRender = false;
 
       renderVoting(latest);
-      G.renderPlayers($("#players"), state, myId);
+      G.renderPlayers($("#players"), state, myId, online);
       G.renderChat($("#chatLog"), state, myId);
     }
 
@@ -233,7 +249,7 @@
           onclick: () => vote(latest.turn_no, i),
         },
           h("span", { class: "letter" }, G.LETTERS[i]),
-          h("span", {}, h("span", { class: "text" }, opt), r.names.length ? h("span", { class: "voters" }, r.names.join(", ")) : null),
+          h("span", {}, h("span", { class: "text" }, opt), !t.anonymous && r.names.length ? h("span", { class: "voters" }, r.names.join(", ")) : null),
           h("span", { class: "count" }, r.count ? `${r.count} vote${r.count > 1 ? "s" : ""}` : ""),
           h("span", { class: "bar", style: `width:${pct}%` })));
       });

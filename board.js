@@ -26,7 +26,7 @@
 
   G.initBoard = function ({ root, gameId, myId, isDm, getName, onActivity, getFileName }) {
     const sb = G.sb;
-    let tool = "pen", pen = PENS[0].hex, locked = false, destroyed = false;
+    let tool = "pen", pen = PENS[0].hex, locked = false, lockReason = "", destroyed = false;
     const strokes = new Map();        // id -> {id, user_id, color, width, points[]}
     const live = new Map();           // stroke id -> stroke being drawn by someone else
     const cursors = new Map();        // user id -> {el, last}
@@ -60,7 +60,7 @@
       [...penButtons, eraserBtn, undoBtn].forEach((b) => { b.disabled = off; });
       wrap.classList.toggle("eraser", tool === "eraser");
       wrap.classList.toggle("locked", off);
-      note.textContent = off ? "The host has locked the board for now."
+      note.textContent = off ? (lockReason === "blocked" ? "The host has turned off drawing for you." : lockReason === "ended" ? "The game has ended. You can still save the board as an image." : "The host has locked the board for now.")
         : isDm && locked ? "The board is locked for players. You can still draw."
         : "Everyone sees the same board. Sketch maps, circle clues, line up timelines.";
       const lb = root.querySelector("#boardLockBtn");
@@ -297,7 +297,7 @@
     resize();
 
     return {
-      setLocked(v) { if (locked !== !!v) { locked = !!v; syncTools(); } },
+      setLocked(v, reason) { if (locked !== !!v || lockReason !== (reason || "")) { locked = !!v; lockReason = reason || ""; syncTools(); } },
       resize,
       reload,
       destroy() {
