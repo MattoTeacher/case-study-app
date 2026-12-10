@@ -62,7 +62,7 @@
         </select>
       </label>
       <label class="check"><input type="checkbox" id="thinkInput">
-        <span>Let the model think before each scene<span class="hint">The mystery is always planned with thinking on. This is for the scenes too: slower, and may time out.</span></span>
+        <span>Let the model think (planning and scenes)<span class="hint">Usually leave this off. Thinking is much slower and can hit the 150-second limit, especially when planning.</span></span>
       </label>
       <fieldset class="modes">
         <legend>Content</legend>
@@ -154,8 +154,18 @@
       </form>
     </div>
     <div class="panel">
+      <h3>Voting and options</h3>
+      <fieldset class="modes">
+        <legend>Where the options come from</legend>
+        <label class="check"><input type="radio" name="optMode" value="ai"> <span>The storyteller<span class="hint">Up to four options written with each scene.</span></span></label>
+        <label class="check"><input type="radio" name="optMode" value="group"> <span>Group suggestions<span class="hint">You pick a few participants to write options against a timer, then release them for voting.</span></span></label>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="wildCard"> <span>Include a wild card option<span class="hint">One of the storyteller's options is something unexpected. Applies from the next scene.</span></span></label>
+      <label class="check"><input type="checkbox" id="multiVote"> <span>Let participants vote for more than one option<span class="hint">Applies straight away, and to later rounds until you switch it off.</span></span></label>
+      <label class="check" style="margin-bottom:0"><input type="checkbox" id="showVoterNames"> <span>Show participants who voted for what<span class="hint">Off: participants only see vote counts. You always see names.</span></span></label>
+    </div>
+    <div class="panel">
       <h3>Participants</h3>
-      <label class="check"><input type="checkbox" id="showVoterNames"> <span>Show participants who voted for what<span class="hint">Off: participants only see vote counts. You always see names.</span></span></label>
       <ul class="manage-list" id="manageList"></ul>
       <p class="muted small-note">Someone removed and blocked can't rejoin this game from the same browser. To stop new joiners entirely, untick "Let new participants join" above.</p>
     </div>
@@ -385,11 +395,14 @@
         `${game.reasoning === "high" ? " (thinking on)" : ""} · about ${game.target_turns} scenes · now on scene ${game.current_turn}.`;
       $("#endBtn").disabled = game.status === "ended";
       $("#showVoterNames").checked = !game.votes_anonymous;
+      $("#wildCard").checked = !!game.wild_card;
+      $("#multiVote").checked = !!game.multi_vote;
+      document.querySelectorAll('input[name="optMode"]').forEach((r) => { r.checked = r.value === (game.option_mode || "ai"); });
       if (document.activeElement !== $("#hostNameEdit")) $("#hostNameEdit").value = game.host_name || "";
 
       const latestTurn = state.turns.at(-1);
       const status = $("#status");
-      status.textContent = G.statusText(game, "host", { hidden: game.status === "voting" && !!(latestTurn && latestTurn.hidden) });
+      status.textContent = G.statusText(game, "host", { suggest: !!G.suggestPhase(state), hidden: game.status === "voting" && !!(latestTurn && latestTurn.hidden) });
       status.className = "status " + game.status;
 
       G.show($("#errorBox"), !!game.last_error && game.status !== "thinking");
@@ -571,6 +584,26 @@
         return;
       }
 
+      // Quick controls for this round: where options come from, wild card, multi-vote
+      const modeBar = h("div", { class: "mode-bar" },
+        h("div", { class: "seg", role: "group", "aria-label": "Where this round's options come from" },
+          h("button", { type: "button", "aria-pressed": game.option_mode !== "group" ? "true" : "false",
+            onclick: () => setGame({ option_mode: "ai" }) }, "Storyteller options"),
+          h("button", { type: "button", "aria-pressed": game.option_mode === "group" ? "true" : "false",
+            onclick: () => setGame({ option_mode: "group" }) }, "Group suggestions")),
+        h("label", { class: "mini-check", title: "One of the storyteller's options is something unexpected. Applies from the next scene." },
+          h("input", { type: "checkbox", checked: !!game.wild_card, onchange: (e) => setGame({ wild_card: e.target.checked }) }), "Wild card"),
+        h("label", { class: "mini-check", title: "Participants can back more than one option. Applies straight away." },
+          h("input", { type: "checkbox", checked: !!game.multi_vote, onchange: (e) => setGame({ multi_vote: e.target.checked }) }), "Vote for several"));
+
+      const otherForm = buildOtherForm();
+      const sp = G.suggestPhase(state);
+      if (sp) {
+        box.replaceChildren(modeBar, ...suggestStage(sp, latest), otherForm.el);
+        otherForm.restore();
+        return;
+      }
+
       // Voting: live tally plus decision buttons
       const t = G.tally(state, latest.turn_no, null);
       const list = h("div", { class: "options host-list" });
@@ -585,11 +618,25 @@
             onclick: () => send({ action: "choose", choice: opt, custom: false }) }, "Go with this"),
           h("span", { class: "bar", style: `width:${pct}%` })));
       });
+      const fromGroup = !!(state.round && state.round.status === "released" && latest.ai_options);
+      const extra = [];
+      if (fromGroup) extra.push(h("button", { class: "btn small ghost", type: "button", onclick: () => rpc("restore_ai_options", { g: gameId, t: latest.turn_no }) }, "Use the storyteller's options instead"));
+      if (game.option_mode === "group" && state.round && state.round.status === "released")
+        extra.push(h("button", { class: "btn small ghost", type: "button", onclick: () => pickWriters(latest) }, "Run another suggestion round"));
+      const head = `${fromGroup ? "Group suggestions · " : ""}${game.multi_vote ? `${t.voters} of ${state.players.length} have voted (several each allowed)` : `Votes: ${t.voters} of ${state.players.length}`}`;
+      box.replaceChildren(modeBar, h("p", { class: "action-head" }, head), list, extra.length ? h("div", { class: "row" }, ...extra) : null, otherForm.el);
+      otherForm.restore();
+    }
 
+    // The host's "Other" box, kept intact across live refreshes
+    function buildOtherForm() {
+      const prev = $("#otherInput");
+      const hadFocus = document.activeElement === prev;
       const otherInput = h("textarea", { id: "otherInput", maxlength: "500", placeholder: "e.g. We think the gardener did it, because of the muddy key." });
+      if (prev) otherInput.value = prev.value;
       const otherErr = h("p", { class: "err", role: "alert" });
       otherInput.addEventListener("input", () => { otherErr.textContent = ""; });
-      const other = h("form", { class: "other", onsubmit: (e) => {
+      const el = h("form", { class: "other", onsubmit: (e) => {
           e.preventDefault();
           const text = otherInput.value.trim();
           if (!text) { otherErr.textContent = "Type the group's action or answer first."; otherInput.focus(); return; }
@@ -599,14 +646,88 @@
           h("span", { class: "hint" }, "Use this for ideas from chat or discussion, final solutions, or \"repeat the clue\".")),
         otherInput, otherErr,
         h("button", { class: "btn", type: "submit", disabled: busy }, "Send to storyteller"));
-
-      // Keep whatever the host was typing across live refreshes
-      const prev = $("#otherInput");
-      if (prev) otherInput.value = prev.value;
-      const hadFocus = document.activeElement === prev;
-      box.replaceChildren(h("p", { class: "action-head" }, `Votes: ${t.total} of ${state.players.length}`), list, other);
-      if (hadFocus) otherInput.focus();
+      return { el, restore: () => { if (hadFocus) otherInput.focus(); } };
     }
+
+    // ---------- group suggestions (host side) ----------
+    const nameOf = (uid) => (state.players.find((p) => p.user_id === uid) || {}).name || "Someone";
+    async function rpc(name, args) {
+      const { error } = await sb.rpc(name, args);
+      if (error) alert(G.errMsg(error));
+      await refresh();
+      return !error;
+    }
+    async function setGame(patch) {
+      const { error } = await sb.from("games").update(patch).eq("id", gameId);
+      if (error) alert(G.errMsg(error));
+      refresh();
+    }
+    function pickWriters(latest) {
+      const pool = online ? state.players.map((p) => p.user_id).filter((id) => online.has(id)) : null;
+      return rpc("pick_writers", {
+        g: gameId, t: latest.turn_no,
+        n: Number(localStorage.getItem("mg-writers") || 4),
+        p_seconds: Number(localStorage.getItem("mg-seconds") || 45),
+        p_pool: pool && pool.length ? pool : null,
+      });
+    }
+    function suggestStage(sp, latest) {
+      const r = sp.round;
+      const sel = (key, def, opts, label) => h("label", { class: "inline-field" }, label,
+        h("select", { onchange: (e) => localStorage.setItem(key, e.target.value) },
+          opts.map(([v, t]) => h("option", { value: v, selected: String(localStorage.getItem(key) || def) === String(v) }, t))));
+      const settings = h("div", { class: "row" },
+        sel("mg-writers", 4, [[3, "3 writers"], [4, "4 writers"], [5, "5 writers"], [6, "6 writers"]], "How many"),
+        sel("mg-seconds", 45, [[30, "30 seconds"], [45, "45 seconds"], [60, "1 minute"], [90, "1½ minutes"]], "Time"));
+      const aiPeek = h("details", { class: "ai-peek" }, h("summary", {}, "The storyteller's options (participants can't see these)"),
+        h("ol", {}, (latest.ai_options || latest.options).map((o) => h("li", {}, o))));
+
+      if (sp.phase === "none" || sp.phase === "picked") {
+        const picked = r ? (r.writers || []).map(nameOf) : [];
+        return [
+          h("p", { class: "action-head" }, "Group suggestions"),
+          h("p", { class: "muted" }, r
+            ? `Picked: ${picked.join(", ")}. Re-pick if someone's away, then start the timer.`
+            : "Pick some participants to suggest what happens next. People who've written least are picked first, from those connected now."),
+          settings,
+          h("div", { class: "row" },
+            h("button", { class: "btn" + (r ? "" : " primary"), type: "button", onclick: () => pickWriters(latest) }, r ? "Re-pick" : "Pick writers"),
+            r ? h("button", { class: "btn primary", type: "button", onclick: () => rpc("start_suggestions", { g: gameId, t: latest.turn_no }) }, "Start the timer") : null),
+          aiPeek,
+        ];
+      }
+      const subs = state.suggestions.slice().sort((a, b) => nameOf(a.user_id).localeCompare(nameOf(b.user_id)));
+      const missing = (r.writers || []).filter((u) => !subs.some((x) => x.user_id === u)).map(nameOf);
+      if (sp.phase === "writing") {
+        return [
+          h("div", { class: "suggest-head" }, h("p", { class: "action-head" }, `Writing: ${r.submitted || 0} of ${(r.writers || []).length} in`), G.countdownEl(r.deadline)),
+          h("ul", { class: "sugg-list" }, subs.map((x) => h("li", {}, h("strong", {}, nameOf(x.user_id) + ": "), x.body))),
+          missing.length ? h("p", { class: "muted" }, "Still writing: " + missing.join(", ")) : null,
+          h("div", { class: "row" },
+            h("button", { class: "btn", type: "button", onclick: () => rpc("adjust_suggestion_time", { g: gameId, t: latest.turn_no, add_seconds: 15 }) }, "+15 seconds"),
+            h("button", { class: "btn", type: "button", onclick: () => rpc("adjust_suggestion_time", { g: gameId, t: latest.turn_no, add_seconds: 0 }) }, "End now")),
+        ];
+      }
+      // locked: review, drop anything unsuitable, then release
+      const kept = subs.filter((x) => !x.dropped).length;
+      const fill = h("input", { type: "checkbox", id: "fillAi", checked: kept < 2 });
+      return [
+        h("p", { class: "action-head" }, `Suggestions are in: ${subs.length} of ${(r.writers || []).length}`),
+        h("p", { class: "muted" }, "Only you can see who wrote what. Drop anything unsuitable, then release them when the group's ready to vote. Participants see them shuffled, with no names."),
+        h("ul", { class: "sugg-list" }, subs.map((x) => h("li", { class: x.dropped ? "dropped" : "" },
+          h("span", {}, h("strong", {}, nameOf(x.user_id) + ": "), x.body),
+          h("button", { class: "btn small" + (x.dropped ? "" : " ghost"), type: "button",
+            onclick: () => rpc("drop_suggestion", { g: gameId, t: latest.turn_no, u: x.user_id, p_dropped: !x.dropped }) }, x.dropped ? "Keep" : "Drop")))),
+        missing.length ? h("p", { class: "muted" }, "No suggestion from: " + missing.join(", ")) : null,
+        kept < 2 ? h("label", { class: "check" }, fill, h("span", {}, "Fill the gaps with the storyteller's options")) : null,
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", type: "button",
+            onclick: () => rpc("release_suggestions", { g: gameId, t: latest.turn_no, p_fill: kept < 2 ? fill.checked : false }) }, "Release to everyone"),
+          h("button", { class: "btn ghost small", type: "button", onclick: () => pickWriters(latest) }, "Start over")),
+        aiPeek,
+      ];
+    }
+    G.startCountdowns(() => { if (state) renderAction(); });
 
     // Plan the mystery first if needed, then write the opening scene.
     async function startStory() {
@@ -673,6 +794,9 @@
       $("#hostNameEdit").blur();
       refresh();
     });
+    $("#wildCard").addEventListener("change", (e) => setGame({ wild_card: e.target.checked }));
+    $("#multiVote").addEventListener("change", (e) => setGame({ multi_vote: e.target.checked }));
+    document.querySelectorAll('input[name="optMode"]').forEach((r) => r.addEventListener("change", (e) => setGame({ option_mode: e.target.value })));
     $("#showVoterNames").addEventListener("change", async (e) => {
       const { error } = await sb.from("games").update({ votes_anonymous: !e.target.checked }).eq("id", gameId);
       if (error) alert(G.errMsg(error));

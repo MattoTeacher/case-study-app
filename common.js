@@ -9,7 +9,7 @@
   G.sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
     realtime: { params: { eventsPerSecond: 20 } },   // room for live cursors on the case board
   }) : null;
-  G.LETTERS = ["A", "B", "C", "D"];
+  G.LETTERS = ["A", "B", "C", "D", "E", "F"];
 
   // ---------- tiny DOM helpers (all text goes in as text, never as HTML) ----------
   G.$ = (sel, root = document) => root.querySelector(sel);
@@ -60,6 +60,18 @@
       review: review.data ? review.data.review : null,
       tallyCounts: null,
     };
+    // This scene's suggestion round (group suggestions), if any. Suggestions
+    // come back filtered: the host gets all with writers, a writer only their own.
+    state.round = null;
+    state.suggestions = [];
+    if (state.game && state.game.current_turn) {
+      const [rd, sg] = await Promise.all([
+        sb.from("suggestion_rounds").select("*").eq("game_id", gameId).eq("turn_no", state.game.current_turn).maybeSingle(),
+        sb.from("suggestions").select("user_id,body,dropped,created_at").eq("game_id", gameId).eq("turn_no", state.game.current_turn),
+      ]);
+      state.round = rd.data || null;
+      state.suggestions = sg.data || [];
+    }
     // When voting is anonymous, participants only get counts, never names.
     if (!opts.host && state.game && state.game.votes_anonymous && state.game.current_turn) {
       const { data } = await sb.rpc("vote_tally", { g: gameId, t: state.game.current_turn });
@@ -94,10 +106,12 @@
   G.tally = (state, turnNo, myId) => {
     const names = Object.fromEntries(state.players.map((p) => [p.user_id, p.name]));
     const rows = G.LETTERS.map(() => ({ count: 0, names: [] }));
-    let mine = null;
+    const mine = new Set();
+    const voters = new Set();
     for (const v of state.votes) {
       if (v.turn_no !== turnNo || !rows[v.option_index]) continue;
-      if (v.user_id === myId) mine = v.option_index;
+      voters.add(v.user_id);
+      if (v.user_id === myId) mine.add(v.option_index);
       if (state.tallyCounts) continue;          // anonymous: counts come from the tally
       rows[v.option_index].count++;
       rows[v.option_index].names.push(names[v.user_id] || "Someone");
@@ -105,8 +119,43 @@
     if (state.tallyCounts) {
       for (const c of state.tallyCounts) if (rows[c.option_index]) rows[c.option_index].count = c.votes;
     }
-    return { rows, mine, total: rows.reduce((a, r) => a + r.count, 0), anonymous: !!state.tallyCounts };
+    return { rows, mine, voters: voters.size, total: rows.reduce((a, r) => a + r.count, 0), anonymous: !!state.tallyCounts };
   };
+
+  // ---------- group suggestions ----------
+  // null = normal voting; otherwise which stage this scene's suggestions are at.
+  G.suggestPhase = (state) => {
+    const g = state.game;
+    if (!g || g.option_mode !== "group" || g.status !== "voting") return null;
+    const r = state.round;
+    if (r && r.status === "released") return null;
+    if (!r) return { phase: "none", round: null };
+    if (r.status === "picked") return { phase: "picked", round: r };
+    const left = new Date(r.deadline).getTime() - Date.now();
+    return { phase: left > 0 ? "writing" : "locked", round: r };
+  };
+
+  // Live countdowns: any element with data-deadline shows m:ss left.
+  // onExpire runs once when one reaches zero (so the page can move on).
+  G.countdownEl = (deadline) => {
+    const el = G.h("span", { class: "countdown", "data-deadline": deadline, "aria-live": "off" });
+    G.paintCountdown(el);
+    return el;
+  };
+  G.paintCountdown = (el) => {
+    const left = Math.max(0, Math.ceil((new Date(el.dataset.deadline).getTime() - Date.now()) / 1000));
+    el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    el.classList.toggle("low", left <= 10);
+    return left;
+  };
+  G.startCountdowns = (onExpire) => setInterval(() => {
+    let expired = false;
+    document.querySelectorAll(".countdown[data-deadline]").forEach((el) => {
+      const was = el.dataset.done === "1";
+      if (G.paintCountdown(el) === 0 && !was) { el.dataset.done = "1"; expired = true; }
+    });
+    if (expired && onExpire) onExpire();
+  }, 500);
 
   // ---------- story rendering (shared by both pages) ----------
   G.narrationEl = (text) => {
@@ -249,6 +298,7 @@
         : "The storyteller is writing the next scene…";
       case "voting": {
         if (opts.hidden) return role === "host" ? "Scene 1 is ready and hidden from participants. Reveal it when everyone's here." : "The host is getting ready. The story will appear here when it starts.";
+        if (opts.suggest) return role === "host" ? "Collecting suggestions from the group for this round." : "This round, the options come from the group.";
         return role === "host" ? "Participants are voting. Pick the option to go with, or type your own." : "Vote for what the group does next. The host makes the final call.";
       }
       case "ended": return "The case is closed. Thanks for playing! The case review is at the end of the story.";

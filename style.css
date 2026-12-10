@@ -417,3 +417,35 @@ body.in-game .top { flex: none; padding: 8px 16px; flex-wrap: nowrap; }
 .log-list li.fail strong { color: var(--red); }
 .log-err { display: block; color: var(--red); font-size: .82rem; }
 .drawer .check .hint { display: block; }
+
+/* ---------- v2.2: group suggestions, multi-vote, wild card ---------- */
+.mode-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button {
+  font: 700 .85rem/1 var(--ui); color: var(--ink-muted); background: var(--desk); border: 0; padding: 9px 12px; min-height: 36px; cursor: pointer;
+}
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: var(--amber); color: #1b1408; }
+.mini-check { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 700; font-size: .85rem; color: var(--ink-muted); cursor: pointer; }
+.mini-check input { width: 16px; height: 16px; }
+.inline-field { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: .9rem; }
+.inline-field select { margin: 0; width: auto; padding: 6px 8px; }
+.suggest-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.suggest-head .action-head { margin: 0; }
+.countdown {
+  font: 700 1.3rem/1 var(--ui); font-variant-numeric: tabular-nums; color: var(--teal);
+  background: var(--desk); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 64px; text-align: center;
+}
+.countdown.low { color: var(--red); border-color: #6b3b35; }
+.suggest-form { margin-top: 10px; }
+.suggest-form label { margin-bottom: 6px; }
+.suggest-form textarea { min-height: 56px; }
+.sugg-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.sugg-list li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  background: var(--desk); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+.sugg-list li.dropped span { text-decoration: line-through; opacity: .55; }
+.ai-peek { margin-top: 10px; font-size: .9rem; color: var(--ink-muted); }
+.ai-peek summary { cursor: pointer; }
+.ai-peek ol { margin: 6px 0 0; padding-left: 20px; }

@@ -210,7 +210,7 @@
       document.title = (game.title || "Mystery") + " — Case File";
 
       const status = $("#status");
-      status.textContent = G.statusText(game, "participant", { hidden: game.status === "voting" && game.current_turn > 0 && !state.turns.some((t) => t.turn_no === game.current_turn) });
+      status.textContent = G.statusText(game, "participant", { suggest: !!G.suggestPhase(state), hidden: game.status === "voting" && game.current_turn > 0 && !state.turns.some((t) => t.turn_no === game.current_turn) });
       status.className = "status " + game.status;
       const me = state.players.find((p) => p.user_id === myId) || {};
 
@@ -239,13 +239,20 @@
         return;
       }
       box.classList.remove("empty");
+
+      // Group suggestions: writing and waiting stages before voting opens
+      const sp = G.suggestPhase(state);
+      if (sp) { renderSuggestStage(box, sp, latest); return; }
+
       const t = G.tally(state, latest.turn_no, myId);
+      const multi = !!game.multi_vote;
       const list = h("div", { class: "options", role: "group", "aria-label": "Vote for an option" });
       latest.options.forEach((opt, i) => {
         const r = t.rows[i];
         const pct = t.total ? Math.round((r.count / t.total) * 100) : 0;
+        const on = t.mine.has(i);
         list.append(h("button", {
-          type: "button", class: "option" + (t.mine === i ? " mine" : ""), "aria-pressed": t.mine === i ? "true" : "false",
+          type: "button", class: "option" + (on ? " mine" : ""), "aria-pressed": on ? "true" : "false",
           onclick: () => vote(latest.turn_no, i),
         },
           h("span", { class: "letter" }, G.LETTERS[i]),
@@ -253,15 +260,63 @@
           h("span", { class: "count" }, r.count ? `${r.count} vote${r.count > 1 ? "s" : ""}` : ""),
           h("span", { class: "bar", style: `width:${pct}%` })));
       });
-      box.replaceChildren(h("p", { class: "action-head" }, "What does the group do next?"), list, h("p", { class: "tip" },
-        t.mine == null ? "Tap an option to vote. You can change your vote until the host decides."
-                       : "Vote counted. Want something else entirely? Say so, and the host can type it in."));
+      const tip = multi
+        ? (t.mine.size ? "You can back as many options as you like. Tap again to take a vote back." : "You can vote for more than one option this round.")
+        : (t.mine.size ? "Vote counted. Want something else entirely? Say so, and the host can type it in." : "Tap an option to vote. You can change your vote until the host decides.");
+      box.replaceChildren(h("p", { class: "action-head" }, multi ? "What does the group do next? (vote for any)" : "What does the group do next?"), list, h("p", { class: "tip" }, tip));
     }
 
+    // Before voting, when the host is collecting suggestions from the group
+    function renderSuggestStage(box, sp, latest) {
+      const r = sp.round;
+      const amWriter = !!(r && (r.writers || []).includes(myId));
+      const mine = state.suggestions.find((x) => x.user_id === myId);
+      const n = r ? (r.writers || []).length : 0;
+      let content;
+      if (sp.phase === "none") {
+        content = [h("p", { class: "action-head" }, "Ideas from the group"),
+          h("p", {}, "This round, the options come from you. The host will pick a few people to suggest what happens next. Talk it over in the meantime.")];
+      } else if (sp.phase === "picked") {
+        content = amWriter
+          ? [h("p", { class: "action-head" }, "You've been picked"), h("p", {}, "You'll be asked for one suggestion of what the group does next. Get an idea ready; the timer starts soon.")]
+          : [h("p", { class: "action-head" }, "Ideas from the group"), h("p", {}, `The host has picked ${n} people to suggest what happens next.`)];
+      } else if (sp.phase === "writing" && amWriter) {
+        const input = h("textarea", { id: "suggestInput", maxlength: "120", rows: "2", placeholder: "What should the group do next? Keep it short." });
+        const prev = $("#suggestInput");
+        if (prev) input.value = prev.value; else if (mine) input.value = mine.body;
+        const hadFocus = document.activeElement === prev;
+        const err = h("p", { class: "err", role: "alert" });
+        const form = h("form", { class: "suggest-form", onsubmit: async (e) => {
+          e.preventDefault();
+          const body = input.value.trim();
+          if (!body) { err.textContent = "Write a suggestion first."; input.focus(); return; }
+          const { error } = await sb.rpc("submit_suggestion", { g: gameId, t: latest.turn_no, p_body: body });
+          if (error) err.textContent = G.errMsg(error); else { input.blur(); refresh(); }
+        } },
+          h("label", { for: "suggestInput" }, "Your suggestion", h("span", { class: "hint" }, "Up to 120 characters. Nobody will see who wrote it.")),
+          input, err,
+          h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, mine ? "Update my suggestion" : "Send my suggestion"),
+            mine ? h("span", { class: "muted" }, "Sent. You can change it until time's up.") : null));
+        input.addEventListener("input", () => { err.textContent = ""; });
+        content = [h("div", { class: "suggest-head" }, h("p", { class: "action-head" }, "You've been picked: suggest what happens next"), G.countdownEl(r.deadline)), form];
+        box.replaceChildren(...content);
+        if (hadFocus) input.focus();
+        return;
+      } else if (sp.phase === "writing") {
+        content = [h("div", { class: "suggest-head" }, h("p", { class: "action-head" }, "Suggestions are being written"), G.countdownEl(r.deadline)),
+          h("p", {}, `${n} people are writing. ${r.submitted || 0} in so far. Talk it over while you wait.`)];
+      } else {
+        content = [h("p", { class: "action-head" }, "Suggestions are in"),
+          h("p", {}, `${r.submitted || 0} suggestion${r.submitted === 1 ? "" : "s"} in. The host will share them when the group's ready to vote. Talk it through!`),
+          mine ? h("p", { class: "muted" }, `Yours: \u201c${mine.body}\u201d`) : null];
+      }
+      box.replaceChildren(...content);
+    }
+
+    G.startCountdowns(() => { if (state) render(); });
+
     async function vote(turnNo, index) {
-      const { error } = await sb.from("votes").upsert(
-        { game_id: gameId, turn_no: turnNo, user_id: myId, option_index: index },
-        { onConflict: "game_id,turn_no,user_id" });
+      const { error } = await sb.rpc("cast_vote", { g: gameId, t: turnNo, idx: index });
       if (error) alert("Vote not counted: " + G.errMsg(error));
       else refresh();
     }
