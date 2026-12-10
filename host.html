@@ -532,19 +532,23 @@
         const p = secrets && secrets.premise;
         const planned = !!(secrets && secrets.secret);
         const count = `${state.players.length} participant${state.players.length === 1 ? "" : "s"} here.`;
+        if (!premiseLists && !listsLoading) loadLists();
+        const picker = premiseLists ? premisePicker(p) : h("p", { class: "muted" }, "Loading the lists of settings and problems…");
         box.replaceChildren(h("div", { class: "premise" },
           h("h2", {}, "This game's premise"),
           p ? h("dl", {},
                 h("dt", {}, "Setting"), h("dd", {}, p.setting),
                 h("dt", {}, "Problem"), h("dd", {}, p.problem))
             : h("p", { class: "muted" }, "No premise picked yet."),
+          h("details", { class: "premise-picker", open: premisePickerOpen, ontoggle: (e) => { premisePickerOpen = e.target.open; } },
+            h("summary", {}, "Choose the setting and problem yourself"), picker),
           h("p", { class: "muted" }, planned
-            ? `Planned as \u201c${game.title || "Untitled"}\u201d. ${count} Start when everyone's in.`
-            : `${count} Starting plans the whole mystery (up to two minutes), then writes scene 1. Scene 1 stays hidden until you reveal it, so you can do this before anyone arrives.`),
+            ? `Planned as \u201c${game.title || "Untitled"}\u201d. ${count} Choosing a new premise will replace this plan.`
+            : `${count} Preparing plans the whole mystery (up to two minutes), then writes scene 1. Scene 1 stays hidden until you reveal it, so you can do this before anyone arrives.`),
           h("div", { class: "row" },
             h("button", { class: "btn", type: "button", disabled: busy, onclick: () => send({ action: "reroll" }) },
-              p ? "New premise" : "Pick a premise"),
-            h("button", { class: "btn primary", type: "button", disabled: busy || !p, onclick: startStory }, "Prepare the story"))));
+              p ? "Random premise" : "Pick a premise"),
+            h("button", { class: "btn primary", type: "button", disabled: busy || !p, onclick: startStory }, planned ? "Write scene 1" : "Prepare the story"))));
         return;
       }
 
@@ -728,6 +732,40 @@
       ];
     }
     G.startCountdowns(() => { if (state) renderAction(); });
+
+    // ---------- premise dropdowns (lobby) ----------
+    let premiseLists = null, listsLoading = false, premisePickerOpen = false;
+    async function loadLists() {
+      listsLoading = true;
+      const { data, error } = await sb.functions.invoke(FUNCTION_NAME, { body: { action: "lists" } });
+      listsLoading = false;
+      if (!error && data && data.settings) { premiseLists = data; renderAction(); }
+    }
+    function premisePicker(current) {
+      const spooky = (state.game.settings || {}).mode === "spooky";
+      const make = (id, label, items, currentValue) => {
+        const prev = $("#" + id);
+        const value = prev ? prev.value : (currentValue || "");
+        const group = (name, list) => list.length ? h("optgroup", { label: name },
+          list.map((it) => h("option", { value: it.text, selected: it.text === value }, it.text))) : null;
+        const select = h("select", { id },
+          h("option", { value: "", selected: value === "" }, "Random"),
+          group("Christmas", items.filter((it) => it.festive && !it.spooky)),
+          group("Christmas (spooky)", items.filter((it) => it.festive && it.spooky)),
+          group("Everyday", items.filter((it) => !it.festive && !it.spooky)),
+          group("Spooky", items.filter((it) => !it.festive && it.spooky)));
+        return h("label", {}, label, select);
+      };
+      return h("div", { class: "picker-body" },
+        make("pickSetting", "Setting", premiseLists.settings, current && current.setting),
+        make("pickProblem", "Problem", premiseLists.problems, current && current.problem),
+        make("pickExplanation", "True explanation (a spoiler for you)", premiseLists.explanations, ""),
+        spooky ? null : h("p", { class: "muted small-note" }, "This game is Campus-friendly, so anything spooky (spirits included) will turn out to have a natural explanation. For real ghosts, create the game with Spooky allowed."),
+        h("button", { class: "btn primary small", type: "button", disabled: busy, onclick: () => send({
+          action: "reroll",
+          setting: $("#pickSetting").value, problem: $("#pickProblem").value, explanation: $("#pickExplanation").value,
+        }) }, "Use this premise"));
+    }
 
     // Plan the mystery first if needed, then write the opening scene.
     async function startStory() {

@@ -449,3 +449,13 @@ body.in-game .top { flex: none; padding: 8px 16px; flex-wrap: nowrap; }
 .ai-peek { margin-top: 10px; font-size: .9rem; color: var(--ink-muted); }
 .ai-peek summary { cursor: pointer; }
 .ai-peek ol { margin: 6px 0 0; padding-left: 20px; }
+
+/* ---------- premise dropdowns ---------- */
+.premise-picker { margin: 4px 0 12px; }
+.premise-picker summary { cursor: pointer; font-weight: 700; color: var(--amber); }
+.picker-body { margin-top: 10px; display: grid; gap: 4px; }
+.picker-body label { margin-bottom: 8px; }
+.picker-body select { font-size: .95rem; }
+/* In the lobby there's no story yet, so the setup panel can use the full height */
+.action-bar:has(.premise) { max-height: none; flex: 1; }
+.story-pane:has(.premise) .story-scroll { flex: 0 0 auto; }
